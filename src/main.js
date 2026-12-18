@@ -1,0 +1,1740 @@
+import {
+  clamp,
+  distance,
+  bearing,
+  offset,
+  step,
+  transport,
+  zones,
+  nearest,
+} from "./planet.js";
+import { Cinematic } from "./story.js";
+import { recipes, stations } from "./recipes.js";
+import { climate, objective } from "./objectives.js";
+import { drawWeather, drawPickups, drawAtlas } from "./overlay.js";
+import { WorldView } from "./view.js";
+import { Sound } from "./sound.js";
+import { icon } from "./icons.js";
+import {
+  plans,
+  levelCosts,
+  bonuses,
+  crewLimit,
+  roles,
+  upgradeCost,
+} from "./buildings.js";
+import { createGame } from "./game.js";
+const byId = (e) => document.getElementById(e),
+  canvas = byId("world"),
+  interfaceRoot = byId("ui"),
+  readStore = (e) => {
+    try {
+      return localStorage.getItem("haven-" + e);
+    } catch {
+      return null;
+    }
+  };
+function writeStore(e, t) {
+  try {
+    return (localStorage.setItem("haven-" + e, t), true);
+  } catch {
+    return false;
+  }
+}
+let options = {
+  music: true,
+  sound: true,
+  shake: !matchMedia("(prefers-reduced-motion: reduce)").matches,
+  en: !navigator.language.startsWith("zh"),
+};
+try {
+  Object.assign(options, JSON.parse(readStore("opts")));
+} catch {}
+const sound = new Sound(options),
+  tr = (e, t) => (options.en ? t : e),
+  label = (e) => tr(e.name, e.en),
+  keycap = (e) => (e ? "<kbd>" + e + "</kbd>" : ""),
+  roundButton = (e, t, s, n = "", r = "") =>
+    `<button class="round ${n}" aria-label="${r || e}" id="${e}" data-act="${e}">${icon(s)}${keycap(t)}</button>`,
+  action = (e, t, s = "gold", n = "") =>
+    `<button class="action ${s}" data-act="${e}">${t}${keycap(n)}</button>`,
+  counter = (e, t) =>
+    `<div class="slab counter ${e === "food" ? "snack" : ""}">${icon(e)}<span id="${e}">${t}</span></div>`,
+  numbers = [],
+  pickups = [],
+  ripples = [],
+  transfers = [],
+  keys = new Set(),
+  thumbnails = {};
+let game,
+  modal = "",
+  selected = null,
+  placement = null,
+  pointer = null,
+  hi = 0,
+  di,
+  ui,
+  dirty = true;
+try {
+  game = createGame(readStore("v2"), feedback);
+} catch {
+  game = createGame(null, feedback);
+}
+const player = game.player;
+let view;
+try {
+  view = new WorldView(canvas, game);
+} catch (e) {
+  throw (
+    (byId("loading").textContent = tr(
+      "无法启动 3D 画面，请开启硬件加速并使用支持 WebGL 2 的浏览器",
+      "Enable hardware acceleration and try a WebGL 2 browser.",
+    )),
+    e
+  );
+}
+const save = () => writeStore("v2", game.snapshot()),
+  movie = new Cinematic(view, sound, tr, () => {
+    game.storySeen = true;
+    game.ending = false;
+    interfaceRoot.hidden = false;
+    stopInput();
+    dirty = true;
+    lastFrame = performance.now();
+    view.ready = false;
+    save();
+  });
+function playStory(e = false) {
+  closePanel();
+  interfaceRoot.hidden = true;
+  movie.start(e);
+}
+const overlay = document.createElement("canvas");
+overlay.id = "feedback";
+const ctx = overlay.getContext("2d");
+function resize() {
+  view.resize();
+  overlay.width = canvas.width;
+  overlay.height = canvas.height;
+  ctx.setTransform(
+    overlay.width / innerWidth,
+    0,
+    0,
+    overlay.height / innerHeight,
+    0,
+    0,
+  );
+}
+function renderHUD() {
+  document.documentElement.lang = tr("zh-CN", "en");
+  interfaceRoot.innerHTML = `<div id="damage"></div><div id="status">
+ <button id="profile" aria-label="${tr("装备", "Gear")}" data-act="gear"><div id="portrait" class="round sea">${icon("hero")}<span id="lvl"></span></div><div id="vital" class="slab"><div class="hp"><i></i><span></span></div></div>${keycap("E")}</button>
+ <div id="counts">${counter("metal", 0)}${counter("core", 0)}${counter("coins", 0)}${counter("food", 0)}</div>
+ <div id="space"></div>${roundButton("map", "M", "map", "lime", tr("地图", "Map"))}${roundButton("pause", "Esc", "pause", "", tr("暂停", "Pause"))}</div>
+ <button id="mission" class="row" data-act="goal"></button>
+ <div id="clock"><div><span id="suns"><i></i><i></i></span><b></b></div><span id="weather"></span></div>
+ <div id="cabin" hidden></div><div id="hint"></div><div id="notice" hidden></div><div id="zone" hidden></div>
+ <div id="ms"></div>
+ <div id="arrow">${icon("go")}<span></span></div>
+ <div id="intro">${icon("finger")}<span></span></div><div id="stick" hidden><div></div></div>
+ <div id="controls" class="desktop"><strong>WASD</strong> ${tr("移动　/　鼠标点地或拖动", "Move　/　Click or drag")}</div>
+ <div id="left">${roundButton("workers", "C", "crew", "", tr("居民", "Crew"))}${roundButton("return", "H", "home", "", tr("回家", "Recall"))}</div>
+ <div id="actions">${roundButton("build", "B", "hammer", "gold", tr("建造", "Build"))}${roundButton("blast", "Space", "pulse", "sea", tr("吸力爆发", "Vacuum burst"))}</div>
+ <div id="plan" hidden></div>
+ <div id="veil" hidden><section class="panel"><div id="title" class="action gold"></div>${roundButton("exit", "Esc", "close", "red", tr("关闭", "Close"))}<div id="panelBody"></div></section></div>`;
+  interfaceRoot.prepend(overlay);
+  byId("build").insertAdjacentHTML(
+    "beforeend",
+    '<span class="caption">' + tr("建造", "Build") + "</span>",
+  );
+  byId("blast").insertAdjacentHTML(
+    "beforeend",
+    '<span class="caption">' + tr("强吸", "Burst") + "</span>",
+  );
+  byId("workers").insertAdjacentHTML("beforeend", "<span></span>");
+  byId("blast").insertAdjacentHTML(
+    "beforeend",
+    '<span id="cool" hidden></span>',
+  );
+  byId("map").title = tr("地图 · 标记路线", "Map · Set route");
+  byId("blast").title = tr(
+    "吸走周围废品，震飞敌人",
+    "Collect scrap & repel enemies",
+  );
+  byId("return").title = tr("返回小屋", "Return to haven");
+  byId("build").title = tr("自由搭建", "Build anywhere");
+  dirty = true;
+}
+function formatCount(e) {
+  return e < 1e3
+    ? e
+    : e < 1e4
+      ? Math.floor(e / 100) / 10 + "k"
+      : Math.floor(e / 1e3) + "k";
+}
+function setText(e, t) {
+  let s = byId(e);
+  s.textContent !== String(t) && (s.textContent = t);
+}
+function notice(e, t = 2.2) {
+  clearTimeout(di);
+  byId("notice").textContent = e;
+  byId("notice").hidden = false;
+  di = setTimeout(() => (byId("notice").hidden = true), t * 1e3);
+}
+function banner(e) {
+  clearTimeout(ui);
+  byId("zone").textContent = e;
+  byId("zone").hidden = false;
+  ui = setTimeout(() => (byId("zone").hidden = true), 2200);
+}
+function floatText(e, t, s = "#fff391", n = 0) {
+  numbers.push({
+    x: e.x + (Math.random() - 0.5) * 0.7,
+    z: e.z,
+    y: 2.49 + n,
+    text: t,
+    color: s,
+    t: 1,
+  });
+}
+function feedback(e, t, s) {
+  const n = distance(player, t),
+    r = n < 15,
+    o = (d, u = -4) => {
+      r &&
+        sound.play(d, u - 0.59 * n, clamp((t.x - player.x) * 0.07, -0.7, 0.7));
+    },
+    a = (d) => {
+      options.shake && r && (view.trauma = Math.min(1, view.trauma + d));
+    },
+    i = (d, u, v) => {
+      r && view.emit(t, d, u, v);
+    },
+    c = (d, u) =>
+      ripples.push({
+        x: t.x,
+        z: t.z,
+        t: 1,
+        r: u,
+        c: d,
+      });
+  switch (((dirty = true), e)) {
+    case "coin":
+      if (r && !game.inside) {
+        o("coin", -3);
+        i(16762166, 12, 4);
+        floatText(t, "+" + s + tr(" 币", " G"), "#ffdb50", 0.62);
+        numbers.at(-1).coin = true;
+        for (let u = 0; u < 4; u++)
+          pickups.push({
+            x: t.x,
+            z: t.z,
+            u: -u * 0.056,
+            id: "coins",
+            offset: 40 - u * 24,
+          });
+      }
+      break;
+    case "clean":
+      i(11336162, 27, 6);
+      r && c("#e9ff9b", 1.91);
+      break;
+    case "in":
+    case "out":
+      byId("notice").hidden = byId("zone").hidden = true;
+      view.ready = false;
+      sound.play("hatch");
+      for (let u of [numbers, ripples, transfers, pickups]) u.length = 0;
+      break;
+    case "rest":
+      sound.play("creature", -6);
+      notice(tr("休息了 2 小时 · 体力回满", "Rested 2 hours · HP full"));
+      break;
+    case "motor":
+      o("motor");
+      break;
+    case "drive":
+      o("gravel", -12);
+      i(16767129, 3, 1.45);
+      break;
+    case "splash":
+      o("splash", -8);
+      c("#b9faff", game.driving ? 1.8 : 0.94);
+      i(9627135, 9, 1.7);
+      break;
+    case "crafted":
+      sound.play("build");
+      break;
+    case "ending":
+      save();
+      playStory(true);
+      break;
+    case "collect":
+      pickups.push({
+        x: player.x,
+        z: player.z,
+        u: 0,
+        id: s.core ? "core" : "metal",
+        offset: Math.sin(s.chain * 2.4) * 49,
+      });
+      (s.chain === 5 || s.chain % 10 === 0) && (o("coin", -9), a(0.22));
+      o("grab", -5);
+      i(16767826, 11);
+      const d = numbers.find((u) => u.pickup && u.t > 0.51);
+      d
+        ? ((d.pickup += s.x),
+          (d.text = "+" + d.pickup),
+          (d.t = 1),
+          (d.x = player.x),
+          (d.z = player.z))
+        : (floatText(t, "+" + s.x, "#ffdd7a", 0.79),
+          (numbers.at(-1).pickup = s.x));
+      s.core && floatText(t, "◆ +" + s.core, "#72fff7", 3.18);
+      break;
+    case "pull":
+      o("vac", -9);
+      break;
+    case "step":
+      o("step", -13);
+      view.emit(
+        {
+          ...player,
+          y: 0.086,
+        },
+        16766874,
+        2,
+        1.51,
+      );
+      break;
+    case "pulse":
+      o("pulse", -1);
+      a(0.349);
+      c("#94ffff", s);
+      i(3468261, 38, 6);
+      break;
+    case "build":
+      o("build", -2);
+      i(16703529, 41, 6);
+      a(0.412);
+      c("#ffde6e", 2.64);
+      game.fridge &&
+        !game.fridge.landed &&
+        notice(
+          tr("有个冰箱从天上掉下来了！", "A fridge is falling from the sky!"),
+          1.45,
+        );
+      break;
+    case "land":
+      o("crash");
+      a(0.58);
+      i(16768904, 35, 5);
+      c("#fff792", 2.3);
+      break;
+    case "crew":
+      o("creature");
+      i(8711494, 42, 6);
+      notice(
+        tr("救出 7 位居民 · 已开始拾荒", "7 rescued · Crew now salvaging"),
+      );
+      break;
+    case "siege":
+      sound.play("alert", -2);
+      banner(tr("首领出现 · 迎上去拦截！", "Boss incoming · Intercept!"));
+      break;
+    case "alarm":
+      banner(
+        game.raid.final
+          ? tr("发射倒计时 · 守住小屋", "Launch sequence · Defend home")
+          : tr("兽群来袭！", "Beasts incoming!"),
+      );
+      sound.play("alert", -6);
+      break;
+    case "shoot":
+      o("fire", t === player ? -5 : -10);
+      break;
+    case "laser":
+      o("enemy", -9);
+      break;
+    case "hit":
+      o("clank", -6);
+      i(16744504, 7, 3.67);
+      r && floatText(t, s, "#fff8cd", t.boss ? 1.13 : 0);
+      break;
+    case "block":
+      o("clank");
+      i(16755525, 9);
+      break;
+    case "blast":
+      o("crash", -5);
+      a(0.371);
+      i(16537912, 22, 5);
+      c("#ff5943", t.r);
+      break;
+    case "pop":
+    case "crash":
+      o("crash", e === "pop" ? -6 : -2);
+      a(e === "pop" ? 0.276 : 0.751);
+      i(16738855, e === "pop" ? 19 : 54, 6);
+      c("#ffb15c", 2.17);
+      break;
+    case "hurt":
+      o("hurt", -3);
+      a(0.52);
+      floatText(player, "−" + s, "#ff8271", 1.34);
+      byId("damage").style.opacity = "1";
+      setTimeout(() => (byId("damage").style.opacity = ""), 141);
+      break;
+    case "revive":
+      view.ready = false;
+      notice(tr("紧急回收 · 已恢复体力", "Emergency recall · HP restored"));
+      break;
+    case "fail":
+      banner(tr("护盾破裂 · 可再挑战", "Shield down · Try again"));
+      notice(
+        tr(
+          "升级小屋、增建炮塔，再来一局",
+          "Upgrade the haven or build more turrets",
+        ),
+        3.2,
+      );
+      break;
+    case "victory":
+      sound.play("win", -3);
+      banner(
+        s
+          ? tr("守住了！ +1 能量芯", "Safe! +1 core")
+          : tr("守住了！ +3 能量芯", "Safe! +3 cores"),
+      );
+      break;
+    case "cleared":
+      sound.play("win", -2);
+      banner(
+        game.cleared.length === 6
+          ? tr("全境解放！", "Planet liberated!")
+          : label(zones[s]) + tr(" · 已解放", " · Liberated"),
+      );
+      notice(tr(...bonuses[s]) + tr(" · 引擎 +1", " · Engine +1"), 2.52);
+      break;
+    case "zone":
+      banner(label(t));
+      break;
+    case "suck":
+      r &&
+        transfers.push({
+          x: t.x,
+          z: t.z,
+          to: s,
+          t: 1,
+        });
+      break;
+    case "deposit":
+      if (r) {
+        const u = numbers.find((v) => v.delivery && v.t > 0.31);
+        u
+          ? ((u.delivery += s), (u.text = "+" + u.delivery), (u.t = 0.91))
+          : (floatText(t, "+" + s, "#ffe786", -0.38),
+            (numbers.at(-1).delivery = s));
+      }
+      break;
+    case "chip":
+      r && floatText(t, "◆ +1", "#75ffea");
+      break;
+    case "harvest":
+      r && floatText(t, "+1", "#ff9484");
+      break;
+    case "eat":
+      o("creature", -8);
+      floatText(player, "+29", "#a6ff71", 1);
+      break;
+    case "drop":
+      i(16767895, 8, 3.42);
+      break;
+    case "rain":
+      r &&
+        !game.combat &&
+        notice(tr("新一批废品落地了", "Fresh scrap just landed"), 1.6);
+      break;
+  }
+}
+function drawOverlay(e) {
+  if ((ctx.clearRect(0, 0, view.w, view.h), modal)) return;
+  if (game.inside) {
+    if (view.h > 510)
+      for (let a of ["bed", "desk"]) {
+        const i = stations[a],
+          c = view.screen(i.x, i.z, a === "bed" ? 1.52 : 2.63);
+        c.y > 117 &&
+          bubble(
+            c.x,
+            c.y - 8,
+            a === "bed" ? tr("休息", "Rest") : tr("工作台", "Craft"),
+            "#ffdc85",
+            true,
+          );
+      }
+    return;
+  }
+  drawWeather(ctx, view, game, placement);
+  const t = (a, i, c, d, u) => {
+    ctx.fillStyle = "#211930";
+    ctx.fillRect(a - c / 2 - 2, i - 2, c + 4, 8);
+    ctx.fillStyle = u;
+    ctx.fillRect(a - c / 2, i, c * clamp(d, 0, 1), 4);
+  };
+  for (const a of game.hazards) {
+    const i = view.screen(a.x, a.z, 0.03),
+      c = view.px * a.r;
+    if (!i.visible) continue;
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = "#ffe6b2";
+    ctx.fillStyle = "#f144524f";
+    ctx.beginPath();
+    ctx.ellipse(i.x, i.y, c, c * 0.656, 0, 0, 6.29);
+    ctx.fill();
+    ctx.stroke();
+    const d = 1 - a.time / a.lifetime;
+    ctx.beginPath();
+    ctx.fillStyle = "#ff2d39aa";
+    ctx.ellipse(i.x, i.y, c * d, c * d * 0.656, 0, 0, 6.29);
+    ctx.fill();
+  }
+  for (let a of game.enemies) {
+    const i = view.screen(a.x, a.z, a.boss ? 4.93 : 2.13);
+    if (
+      !(
+        !i.visible ||
+        i.x < -50 ||
+        i.x > view.w + 50 ||
+        i.y < -20 ||
+        i.y > view.h + 100
+      ) &&
+      (t(i.x, i.y, a.boss ? 76 : 36, a.hp / a.max, "#ff4d59"), a.charge > 0)
+    ) {
+      ctx.beginPath();
+      ctx.lineWidth = a.boss ? 4 : 2;
+      ctx.setLineDash([7, 6]);
+      ctx.strokeStyle = "#ff3c47bb";
+      const c = view.screen(a.x, a.z, 1),
+        d = view.screen(a.lock.x, a.lock.z, 0.7);
+      ctx.moveTo(c.x, c.y);
+      ctx.lineTo(d.x, d.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+  for (const a of game.buildings)
+    if (a.kind === "wall" && a.armor < 75) {
+      const i = view.screen(a.x, a.z, 2.18);
+      i.visible && t(i.x, i.y, 42, a.armor / 75, "#ffbd4a");
+    }
+  if (game.raid) {
+    let a = game.home(),
+      i = view.screen(a.x, a.z, 4.62);
+    i.visible &&
+      t(i.x, i.y, 85, game.raid.shield / (85 + a.level * 22), "#6bfcff");
+  }
+  for (const a of [numbers, ripples, transfers])
+    for (let i = a.length - 1; i >= 0; i--) {
+      const c = a[i];
+      if (((c.t -= e * (a === numbers ? 1.36 : 2.46)), c.t <= 0)) {
+        a.splice(i, 1);
+        continue;
+      }
+      const d = 1 - c.t,
+        u = view.screen(c.x, c.z, c.y || 0.24);
+      if (u.visible)
+        if (((ctx.globalAlpha = Math.min(1, c.t * 2.6)), a === numbers)) {
+          const v = clamp(
+              u.x + (c.coin ? -45 : c.pickup ? 32 : 0),
+              29,
+              view.w - 29,
+            ),
+            k = u.y - 43 * d - (c.coin ? 21 : 0);
+          ctx.font =
+            "1000 " +
+            Math.round(
+              (16 + Math.sin(4 * d) * 4) * clamp(view.px / 32, 0.84, 1.22),
+            ) +
+            "px Arial";
+          ctx.textAlign = "center";
+          ctx.lineJoin = "round";
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = "#27192e";
+          ctx.strokeText(c.text, v, k);
+          ctx.fillStyle = c.color;
+          ctx.fillText(c.text, v, k);
+        } else if (a === ripples) {
+          const v = (1 - c.t ** 2) * c.r * view.px;
+          ctx.lineWidth = 8 * c.t;
+          ctx.beginPath();
+          ctx.strokeStyle = c.c;
+          ctx.ellipse(u.x, u.y, v, v * 0.656, 0, 0, 6.29);
+          ctx.stroke();
+        } else {
+          const v = view.screen(c.to.x, c.to.z, 1.3);
+          ctx.fillStyle = "#fff5a1";
+          ctx.beginPath();
+          ctx.arc(
+            u.x * c.t + v.x * d,
+            u.y * c.t + v.y * d - Math.sin(d * Math.PI) * 62,
+            6,
+            0,
+            6.29,
+          );
+          ctx.fill();
+        }
+    }
+  if (
+    ((ctx.globalAlpha = 1),
+    drawPickups(ctx, view, pickups, e),
+    !placement && game.streak >= 3)
+  ) {
+    const a = view.screen(player.x, player.z, 2.39);
+    bubble(
+      a.x + Math.min(view.w * 0.178, 89),
+      a.y - 9,
+      "× " + game.streak,
+      "#a4ffef",
+      false,
+    );
+  }
+  if (placement || !game.marker || (game.pull && game.marker.kind === "heap"))
+    return;
+  let s = game.marker,
+    n = objective(game);
+  if (n === "defend" || n === "start") return;
+  const r = view.screen(
+    s.x,
+    s.z,
+    ({
+      crew: 3.87,
+      collect: 2.62,
+      radio: 7.1,
+      launch: 8.8,
+      boss: 5.92,
+    }[n] || 1.6) + (s.y || 0),
+  );
+  if (
+    !r.visible ||
+    r.x < 26 ||
+    r.x > view.w - 26 ||
+    r.y < 143 ||
+    r.y > view.h - 135 ||
+    (byId("ms").firstChild &&
+      r.y > byId("ms").getBoundingClientRect().top - 34 &&
+      Math.abs(r.x - view.w / 2) < 122)
+  )
+    return;
+  const o = {
+    collect: tr("吸取垃圾", "Vacuum"),
+    crew: tr("救出居民", "Rescue"),
+    radio: tr("屋内制造", "Workshop"),
+    boss: tr("夺取引擎", "Engine"),
+    launch: tr("点火", "Launch"),
+    pin: tr("目的地", "Target"),
+  }[n];
+  o && bubble(r.x, r.y - 10 + Math.sin(view.time * 4) * 3, o, "#ffe679", true);
+}
+function bubble(e, t, s, n, r) {
+  ctx.save();
+  ctx.font =
+    "900 " +
+    Math.round(clamp(view.px * 0.49, 13, 17)) +
+    'px "PingFang SC",sans-serif';
+  const o = ctx.measureText(s).width + 19;
+  e = clamp(e, o / 2 + 7, view.w - o / 2 - 7);
+  ctx.translate(e, t);
+  ctx.fillStyle = "#251934ec";
+  ctx.strokeStyle = n;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(-o / 2, -15, o, 29, 9);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = n;
+  r &&
+    (ctx.beginPath(),
+    ctx.moveTo(-7, 14),
+    ctx.lineTo(7, 14),
+    ctx.lineTo(0, 22),
+    ctx.closePath(),
+    ctx.fill());
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(s, 0, 0.5);
+  ctx.restore();
+}
+function missionText() {
+  const e = game.raid;
+  if (game.inside) return tr("小屋 · 制造装备", "Haven · Craft gear");
+  const t =
+    !game.home() || !game.buildings.some((s) => s.kind === "tower") ? 12 : 3;
+  return e
+    ? tr("守住小屋", "Defend") +
+        " <b>" +
+        Math.max(
+          0,
+          e.total - e.left - game.enemies.filter((s) => s.wave).length,
+        ) +
+        " / " +
+        e.total +
+        "</b>"
+    : {
+        pin: tr("取消标记", "Clear route"),
+        collect:
+          tr("清理垃圾堆", "Salvage") +
+          " <b>" +
+          game.metal +
+          " / " +
+          t +
+          "</b>",
+        hut: tr("建一间太空小屋", "Build a haven"),
+        crew: tr("走近掉下的冰箱", "Find the fridge"),
+        tower: tr("建双管炮塔", "Build a turret"),
+        wall: tr("架设合金围栏", "Build a fence"),
+        start: tr("准备好，迎战兽群", "Start defense"),
+        radio: tr("回家造通讯器", "Craft a radio"),
+        boss:
+          tr("击败首领夺引擎", "Engines") +
+          " <b>" +
+          game.cleared.length +
+          " / 2</b>",
+        shuttle: tr("建返航飞船", "Build a ship"),
+        launch: tr("点火，守住营地", "Launch ship"),
+        free:
+          tr("探索星球", "Explore") + " <b>" + game.cleared.length + " / 6</b>",
+      }[objective(game)];
+}
+function interaction() {
+  if (game.inside) return ["work", tr("制造", "Craft")];
+  if (game.driving) return ["ride", tr("下车", "Get out")];
+  if (game.vehicle && distance(game.vehicle, player) < 3.81)
+    return ["ride", tr("上车", "Drive")];
+  if (
+    nearest(player, game.buildings, 5.7, (n) => n.kind === "shuttle") &&
+    !game.raid
+  )
+    return ["launch", tr("点火", "Launch")];
+  if (
+    nearest(player, game.buildings, 5.1, (n) => n.kind === "hut") &&
+    !game.raid
+  )
+    return ["enter", tr("进屋", "Enter")];
+  const s = nearest(player, game.buildings, 3.84);
+  return s ? ["inspect", label(plans[s.kind])] : [];
+}
+function refreshHUD() {
+  const e = climate(game),
+    t = objective(game);
+  setText("metal", formatCount(game.metal));
+  setText("core", formatCount(game.cores));
+  setText("coins", formatCount(game.coins));
+  setText("food", game.food);
+  byId("food").parentNode.hidden = !game.food;
+  byId("clock").querySelector("b").textContent =
+    tr("第 " + e.day + " 天", "Day " + e.day) + "  " + e.time;
+  for (const [c, d] of [...byId("suns").children].entries())
+    d.classList.toggle("down", Math.sin(c ? e.b : e.a) <= 0);
+  setText(
+    "weather",
+    game.inside
+      ? tr("太空小屋", "Haven")
+      : (e.night ? tr("夜晚 · ", "Night · ") : "") +
+          tr(
+            ...{
+              rain: ["雨", "Rain"],
+              snow: ["雪", "Snow"],
+              clear: ["晴", "Clear"],
+              ash: ["灰烬", "Ash"],
+            }[e.weather],
+          ),
+  );
+  setText("lvl", "Lv." + game.level);
+  const s = document.querySelector(".hp");
+  s.firstChild.style.width = (player.hp / game.maxHP()) * 100 + "%";
+  s.lastChild.textContent = Math.ceil(player.hp) + "/" + game.maxHP();
+  const n =
+    icon(game.raid ? "go" : "star") +
+    "<span>" +
+    missionText() +
+    "</span><strong>›</strong>" +
+    keycap("Q");
+  n !== D0 && ((byId("mission").innerHTML = n), (D0 = n));
+  byId("mission").classList.toggle("danger", !!game.raid);
+  byId("build").classList.toggle(
+    "hot",
+    ["hut", "tower", "wall", "shuttle"].includes(t),
+  );
+  byId("workers").hidden = !game.crew.length;
+  byId("workers").querySelector("span").textContent = game.crew.length;
+  byId("return").hidden = !game.home() || distance(player, game.home()) < 8;
+  byId("workers").classList.toggle(
+    "hot",
+    game.crew.length > 0 && !options.assigned && !game.raid && game.won > 0,
+  );
+  byId("intro").hidden = game.moved || !!placement || !!modal || !!game.inside;
+  byId("intro").querySelector("span").textContent = matchMedia(
+    "(pointer:coarse)",
+  ).matches
+    ? tr("拖动走近垃圾堆，自动吸取", "Drag near trash to collect it")
+    : tr("点击垃圾堆，走近自动吸取", "Click a heap to collect scrap");
+  byId("controls").hidden = !!placement || !!modal || !!game.inside;
+  byId("actions").hidden = byId("left").hidden = !!placement || !!game.inside;
+  byId("map").hidden = !!game.inside;
+  byId("mission").hidden = !!placement;
+  byId("cool").hidden = player.cool <= 0;
+  setText("cool", Math.ceil(player.cool));
+  let r = game.inside
+    ? tr("休息时机器照常工作", "Machines run while you rest")
+    : game.raid
+      ? tr("自动射击 · 强吸可震开敌人", "Auto-fire · Burst to repel")
+      : t === "boss"
+        ? tr("点任务追踪首领 · 可带护卫", "Track a boss · Bring escorts")
+        : t === "start"
+          ? tr("点上方任务开始防守", "Tap the quest to fight")
+          : t === "shuttle" && !game.enough(plans.shuttle.cost)
+            ? tr("还需收集材料 · 点任务查看", "Gather parts · Tap for costs")
+            : ["hut", "wall", "tower"].includes(t)
+              ? tr("点任务直接选址", "Tap the quest to place")
+              : "";
+  setText("hint", placement ? "" : r);
+  const [o, a] = interaction(),
+    i = [
+      o,
+      a,
+      !!placement,
+      !!game.inside,
+      options.en,
+      !!game.gear.car,
+      game.driving,
+    ].join("/");
+  i !== O0 &&
+    ((byId("ms").innerHTML =
+      !placement && o && !game.inside ? action(o, a, "gold", "F") : ""),
+    (byId("cabin").hidden = !game.inside),
+    game.inside &&
+      (byId("cabin").innerHTML =
+        action("rest", tr("休息 2h", "Rest 2h"), "sea", "R") +
+        action("work", tr("制造", "Craft"), "gold", "F") +
+        action("leave", tr("出门", "Leave"), "lime", "H")),
+    (O0 = i));
+  dirty = false;
+}
+let D0 = "",
+  O0 = 0;
+function updateArrow() {
+  const e = game.marker,
+    t = byId("arrow");
+  if (!e || placement || modal || game.inside) {
+    t.hidden = true;
+    return;
+  }
+  const s = view.screen(e.x, e.z, 1),
+    n = bearing(player, e) - player.heading,
+    r = !s.visible || distance(player, e) > 27,
+    o = r ? Math.sin(n) * view.w * 4 : s.x - view.w / 2,
+    a = r ? Math.cos(n) * view.w * 4 : s.y - view.h / 2;
+  let i = view.h / 2 - (a < 0 ? 177 : 144);
+  if (a > 0 && byId("ms").firstChild) {
+    const d = byId("ms").getBoundingClientRect(),
+      u = d.top - view.h / 2 - 47;
+    Math.abs((u * o) / a) < d.width / 2 + 43 && (i = Math.min(i, u));
+  }
+  const c = Math.min(
+    1,
+    (view.w / 2 - 34) / Math.abs(o),
+    Math.max(37, i) / Math.abs(a),
+  );
+  t.hidden = c >= 1;
+  c < 1 &&
+    ((t.style.left = view.w / 2 + o * c + "px"),
+    (t.style.top = view.h / 2 + a * c + "px"),
+    (t.firstChild.style.rotate = Math.atan2(o, -a) + "rad"),
+    (t.lastChild.textContent = Math.round(distance(e, player)) + " m"));
+}
+function stopInput() {
+  keys.clear();
+  pointer = null;
+  game.dest = null;
+  game.inside && (game.inside.dest = null);
+  byId("stick").hidden = true;
+}
+function pauseAudio() {
+  sound.paused = !!(modal || placement);
+  sound.mix();
+}
+function closePanel() {
+  modal = "";
+  byId("veil").hidden = true;
+  stopInput();
+  dirty = true;
+  pauseAudio();
+}
+function price(e) {
+  return (
+    '<span class="price">' +
+    e
+      .map((t, s) =>
+        t
+          ? icon(["metal", "core", "coins"][s]) +
+            '<span class="' +
+            ([game.metal, game.cores, game.coins][s] < t ? "lack" : "") +
+            '">' +
+            t +
+            "</span>"
+          : "",
+      )
+      .join("") +
+    "</span>"
+  );
+}
+function stash() {
+  return (
+    '<div class="row stash">' +
+    price([game.metal, game.cores, game.coins].map((e) => e || "0")) +
+    "</div>"
+  );
+}
+function thumbnail(e) {
+  return thumbnails[e] ?? (thumbnails[e] = view.icon(e));
+}
+function panel(e, t, s) {
+  modal = e;
+  stopInput();
+  pauseAudio();
+  numbers.length = 0;
+  ctx.clearRect(0, 0, view.w, view.h);
+  byId("title").textContent = t;
+  byId("veil").hidden = false;
+  byId("panelBody").innerHTML = s;
+  byId("panelBody").scrollTop = 0;
+  byId("notice").hidden = true;
+  dirty = true;
+}
+function showBuild() {
+  let e = Object.entries(plans)
+    .map(([t, s], n) => {
+      let r =
+        (!game.home() && n > 0) ||
+        (t === "shuttle" && (!game.gear.radio || game.cleared.length < 2));
+      return `<button data-act="pick-${t}" class="card ${r ? "locked" : game.enough(s.cost) ? "ready" : ""} ${objective(game) === t ? "recommended" : ""}" title="${tr(s.desc, s.tip)}">${keycap(n + 1)}<img src="${thumbnail(t)}" alt="">${label(s)}${price(s.cost)}</button>`;
+    })
+    .join("");
+  panel(
+    "build",
+    tr("自由建造", "Build"),
+    stash() +
+      '<div id="cards">' +
+      e +
+      "</div><small>" +
+      (game.home()
+        ? tr(
+            "点建筑可移动、升级或回收",
+            "Tap a building to move, upgrade or salvage",
+          )
+        : tr(
+            "先盖一间小屋，解锁其他建筑",
+            "Start with a haven to unlock the other plans",
+          )) +
+      "</small>",
+  );
+}
+function showWorkshop() {
+  if (!game.inside) return;
+  let e = Object.entries(recipes)
+    .map(([t, s], n) => {
+      const r = game.gear[t];
+      return `<button data-act="make-${t}" class="craft ${r ? "done" : ""}"><img src="${thumbnail(s.kind)}" alt=""><span>${label(s)}<small>${tr(s.desc, s.tip)}</small></span><div>${r ? icon("check") : price(s.cost)}</div>${keycap(n + 1)}</button>`;
+    })
+    .join("");
+  panel(
+    "work",
+    tr("小屋工作台", "Workbench"),
+    stash() +
+      e +
+      "<small>" +
+      tr(
+        "点配方制造 · 装备自动穿戴",
+        "Tap to craft · Gear equips automatically",
+      ) +
+      "</small>",
+  );
+}
+function craft(e) {
+  if (!(!game.inside || !recipes[e])) {
+    if (game.gear[e]) return notice(tr("已经制成", "Already crafted"));
+    if (!game.craft(e))
+      return notice(
+        tr(
+          "材料不足 · 清垃圾堆、击败敌人能赚金币",
+          "Need parts? Clear heaps and hunt for coins.",
+        ),
+      );
+    closePanel();
+    save();
+    banner(label(recipes[e]) + tr(" · 完成", " · Ready"));
+    e === "car" &&
+      notice(
+        tr("车停在屋外，靠近可上车", "Walk up to your rover outside"),
+        2.7,
+      );
+    e === "radio" &&
+      notice(
+        tr(
+          "收到地球坐标 · 击败任意两位首领取引擎",
+          "Earth located · Beat two bosses for engines",
+        ),
+        2.7,
+      );
+  }
+}
+function endPlacement() {
+  placement = null;
+  byId("plan").hidden = true;
+  stopInput();
+  dirty = true;
+  pauseAudio();
+}
+function beginPlacement(e, t) {
+  const s = plans[e];
+  if (e !== "hut" && !game.home())
+    return notice(tr("先搭建小屋", "Build a haven first"));
+  if (e === "shuttle" && (!game.gear.radio || game.cleared.length < 2))
+    return notice(
+      tr(
+        "先造通讯器，再击败两位首领",
+        "Craft a radio and defeat two bosses first",
+      ),
+    );
+  if (!t && !game.enough(s.cost))
+    return notice(tr(s.desc, s.tip) + " · " + tr("材料不足", "Short on parts"));
+  if (t && t === game.home() && game.raid)
+    return notice(tr("防守中不能搬家", "Cannot move during a raid"));
+  if (t && game.launchPending === t.id)
+    return notice(tr("发射中", "Launch in progress"));
+  let n = t;
+  if (!t) {
+    const r =
+        ["tower", "wall"].includes(e) && distance(player, game.home()) < 10
+          ? game.home()
+          : player,
+      o = r === player ? s.r + 1.85 : s.r + r.r + (e === "wall" ? 1.75 : 0.54);
+    for (let a = 0; a < 64; a++) {
+      const i = offset(
+        r,
+        o + Math.floor(a / 16) * 0.79,
+        player.heading +
+          2.59 +
+          (a % 2 ? -1 : 1) * Math.ceil((a % 16) * 0.5) * 0.397,
+      );
+      if (
+        game.valid({
+          ...i,
+          r: s.r,
+        })
+      ) {
+        n = i;
+        break;
+      }
+    }
+    n || (n = game.free(player, s.r, s.r + 1.52));
+  }
+  placement = {
+    kind: e,
+    r: s.r,
+    radius: s.radius,
+    x: n.x,
+    z: n.z,
+    moving: t,
+    rot: t?.rot ?? player.heading - 0.32,
+    focus: {
+      x: player.x,
+      z: player.z,
+      heading: player.heading,
+    },
+  };
+  closePanel();
+  byId("plan").hidden = false;
+  byId("notice").hidden = byId("zone").hidden = true;
+  byId("plan").innerHTML =
+    `<small>${tr(s.desc, s.tip)}</small><div class="slab"><span id="placement"></span>${t ? "" : price(s.cost)}</div><div class="row">${roundButton("cancel", "Esc", "close", "red")}${roundButton("turn", "R", "rotate")}${action("confirm", icon("check") + tr("放置", "Place"), "lime", "Enter")}</div>`;
+  validatePlacement();
+}
+function validatePlacement() {
+  placement.ok = game.valid(placement);
+  const e = placement.ok
+    ? tr("拖动选址", "Drag to place")
+    : tr("这里放不下", "Blocked");
+  setText("placement", e);
+  byId("placement").style.color = placement.ok ? "#d3ffa8" : "#ff9674";
+}
+function showBuilding(e) {
+  if (!e) return;
+  selected = e;
+  const t = plans[e.kind],
+    n =
+      e.level === 3
+        ? ""
+        : action(
+            "up",
+            tr("升级", "Upgrade") + price(upgradeCost(e)),
+            "lime",
+            "U",
+          ),
+    r =
+      e.kind === "hut" && !game.raid
+        ? action("go-in", tr("进入小屋", "Go inside"), "gold")
+        : e.kind === "shuttle" && !game.raid
+          ? action("go-launch", tr("准备点火", "Ignition"), "gold")
+          : "",
+    o =
+      e.kind === "relay" && !game.raid
+        ? action(
+            "raid",
+            icon("crew") +
+              tr("呼叫住客 · 防守第", "Signal · Wave ") +
+              (game.won + 1) +
+              tr(" 波", ""),
+            "red",
+          )
+        : "",
+    a =
+      e.kind !== "hut" ||
+      game.buildings.filter((i) => i.kind === "hut").length > 1
+        ? action("sell", tr("回收", "Refund"), "red")
+        : "";
+  panel(
+    "detail",
+    label(t) + "  Lv." + e.level,
+    `<img width="113" src="${thumbnail(e.kind)}"><br>${tr(t.desc, t.tip)}
+ <p>${tr(
+   ...{
+     hut: ["升级提升治疗与护盾", "Improve healing and shield"],
+     mill: ["升级加快拆解", "Salvage faster"],
+     tower: ["升级提升射速与火力", "Faster, harder hits"],
+     farm: ["升级加快生长", "Grow food faster"],
+     wall: [
+       "耐久 " + Math.ceil(e.armor) + " / 75",
+       "Armor " + Math.ceil(e.armor) + " / 75",
+     ],
+     relay: ["每波获胜增加 3 位居民", "Win to gain 3 crew"],
+     forge: ["库存至少 16 金属时开工", "Runs with 16+ scrap"],
+     mint: ["库存至少 16 金属时开工", "Runs with 16+ scrap"],
+     shuttle: ["击退最后一波后起飞", "Survive the final wave to fly home"],
+   }[e.kind],
+ )}</p>
+ <div class="row">${r}${["relay", "shuttle"].includes(e.kind) ? "" : n}${o}</div><div class="row">${action("move", tr("移动", "Move"), "sea", "G")}${a}</div>`,
+  );
+}
+function showGear() {
+  const e = game.level;
+  panel(
+    "gear",
+    tr("拾荒装备", "Salvage kit") + "  Lv." + e,
+    `<div class="row" style="font-size:3.2rem">${icon("hero")}</div>
+ <div class="row">${counter("metal", game.metal).replace('id="metal"', "")}${counter("core", game.cores).replace('id="core"', "")}</div>
+ <p>${tr("生命", "HP")} <b>${game.maxHP()}</b>　${tr("火力", "Power")} <b>${8 + e * 3}</b>　${tr("吸力", "Reach")} <b>${game.reach().toFixed(1)} m</b></p>
+ <div class="row">${e < 6 ? action("power", icon("upgrade") + tr("全面升级", "Upgrade") + price(levelCosts[e]), "lime", "U") : tr("已满级", "Max level")}</div><small>${tr("清理垃圾堆、击败敌人或精炼金属可获能量芯", "Find cores in heaps, battles or the refinery.")}</small><b>${game.cleared.map((t) => tr(...bonuses[t])).join(" · ")}</b>`,
+  );
+}
+function showPause() {
+  const e = (t, s, n) =>
+    `<div class="prefs">${tr(s, n)}<button role="switch" aria-label="${tr(s, n)}" aria-checked="${options[t]}" class="switch ${options[t] ? "" : "off"}" data-act="toggle-${t}">${options[t] ? tr("开", "ON") : tr("关", "OFF")}</button></div>`;
+  panel(
+    "pause",
+    tr("中场休息", "Paused"),
+    e("music", "配乐", "Music") +
+      e("sound", "音效", "Sound") +
+      e("shake", "镜头震动", "Camera shake") +
+      `<div class="prefs">语言 / Language${action("language", tr("中文", "English"), "sea")}</div>
+ <div class="row">${action("replay", tr("重看序章", "Replay intro"), "sea")}</div>
+ <div class="row">${action("reset", tr("重新开始", "New game"), "red")}${action("close", tr("继续游戏", "Resume"), "lime")}</div>
+ <small>${save() ? tr("进度已保存在这台设备上", "Saved on this device") : tr("此浏览器无法存档", "Storage unavailable")}</small>`,
+  );
+}
+function showCrew() {
+  if (!game.crew.length) return;
+  const e = [
+    tr("带回附近的废品", "Bring scrap home"),
+    tr("跟你出门战斗", "Follow and fight"),
+    tr("5 金属换 1 芯 / 24 秒", "5 scrap → 1 core / 24s"),
+  ];
+  panel(
+    "workers",
+    tr("居民分工", "Crew") + "　" + game.crew.length + "/" + crewLimit,
+    `<p>${tr("点击 ＋ 从其他岗位调入一人", "Use + to transfer a worker")}</p>` +
+      roles
+        .map(
+          ([t, s], n) =>
+            `<div class="job"><div class="role">${tr(t, s)}<small>${e[n]}</small></div><button class="round" data-act="minus-${n}">−</button><b>${game.jobs[n]}</b><button class="round lime" data-act="plus-${n}">+</button></div>`,
+        )
+        .join("") +
+      (game.won
+        ? '<div class="row">' +
+          action("next", tr("召集下一波", "Call survivors"), "gold") +
+          "</div>"
+        : ""),
+  );
+}
+function showMap(e = false) {
+  game.inside ||
+    (panel(
+      "map",
+      tr("双星系 · 垃圾星", "Binary system"),
+      `
+ <div class="row">${action("flip", e ? tr("回到正面", "Near side") : tr("查看背面", "Far side"), "sea")}</div>
+ <canvas id="atlas" width="540" height="540"></canvas>
+ <small>${label(climate(game).area)}　${tr("绿点是垃圾，红圈是首领", "Green scrap · Red bosses")}</small>
+ ${game.vehicle && !game.driving ? '<div class="row">' + action("find-car", tr("找车", "Locate rover"), "sea") + "</div>" : ""}
+ <div class="row">${action("unmark", tr("取消标记", "Clear pin"), "sea")}${game.home() ? action("return", icon("home") + tr("回家", "Recall"), "gold", "H") : ""}</div>`,
+    ),
+    (byId("atlas").dataset.flip = +e),
+    drawAtlas(byId("atlas"), view, game, e, (t) => {
+      game.waypoint = t;
+      closePanel();
+    }));
+}
+function recall() {
+  let e = game.home();
+  e &&
+    (closePanel(),
+    game.driving && game.ride(),
+    Object.assign(player, game.free(e, 0.46, 3.49), {
+      vx: 0,
+      vz: 0,
+      heading: e.rot + 0.32,
+      water: 0,
+    }),
+    (view.ready = false),
+    view.emit(player, 7929306, 34),
+    sound.play("vac"),
+    (game.waypoint = null));
+}
+function callRaid() {
+  if (game.raid || !game.home() || !game.crew.length) return;
+  const e = game.buildings.find((t) => t.kind === "relay");
+  if (!e && game.won) return beginPlacement("relay");
+  game.call(e || game.home(), !game.won) && (closePanel(), recall());
+}
+function enterHut(e = game.home(), t = false) {
+  if (!e || game.raid)
+    return notice(tr("守住小屋再进去", "Finish the raid first"));
+  if ((closePanel(), distance(player, e) > e.r + 2.45))
+    if (e === game.home()) recall();
+    else {
+      game.dest = offset(e, e.r + 1.16, bearing(e, player));
+      return;
+    }
+  game.enter(e) && t && showWorkshop();
+}
+function launch(e) {
+  if ((closePanel(), e && distance(player, e) > 5.7)) {
+    game.dest = offset(e, 4.09, bearing(e, player));
+    return;
+  }
+  game.launch() && game.raid && recall();
+}
+function followQuest() {
+  if (game.inside) return showWorkshop();
+  let e = objective(game);
+  if (e === "pin") game.waypoint = null;
+  else if (e === "defend") recall();
+  else if (e === "start") callRaid();
+  else if (["hut", "tower", "wall", "shuttle"].includes(e)) {
+    if (!game.enough(plans[e].cost)) return showBuild();
+    beginPlacement(e);
+  } else
+    e === "radio"
+      ? enterHut(game.home(), true)
+      : e === "launch"
+        ? launch(game.marker)
+        : e === "boss" && game.marker
+          ? ((game.waypoint = {
+              x: game.marker.x,
+              z: game.marker.z,
+              r: 1.28,
+              boss: game.marker.zone,
+            }),
+            notice(
+              tr(
+                "按箭头追踪首领 · 靠近自动开火",
+                "Follow the arrow · Auto-fire in range",
+              ),
+            ))
+          : e === "free"
+            ? showMap()
+            : e === "collect"
+              ? game.approach(game.marker)
+              : game.marker &&
+                (game.dest = {
+                  x: game.marker.x,
+                  z: game.marker.z,
+                });
+}
+function dispatch(e) {
+  if (
+    e &&
+    (sound.start(),
+    sound.play("snap", -7),
+    !(placement && !["turn", "cancel", "confirm"].includes(e)))
+  ) {
+    if (e.startsWith("make-")) return craft(e.slice(5));
+    if (e.startsWith("pick-")) return beginPlacement(e.slice(5));
+    if (e.startsWith("toggle-")) {
+      const t = e.slice(7);
+      options[t] = !options[t];
+      writeStore("opts", JSON.stringify(options));
+      showPause();
+      return;
+    }
+    if (e.startsWith("plus-") || e.startsWith("minus-")) {
+      const t = +e.split("-")[1],
+        s = e.startsWith("plus"),
+        n = [0, 1, 2]
+          .filter((r) => t !== r)
+          .sort((r, o) =>
+            s ? game.jobs[o] - game.jobs[r] : game.jobs[r] - game.jobs[o],
+          )[0];
+      game.assign(s ? n : t, s ? t : n);
+      options.assigned = true;
+      writeStore("opts", JSON.stringify(options));
+      showCrew();
+      return;
+    }
+    switch (e) {
+      case "flip":
+        return showMap(
+          !byId("atlas").dataset.flip || byId("atlas").dataset.flip === "0",
+        );
+      case "replay":
+        playStory();
+        break;
+      case "work":
+        showWorkshop();
+        break;
+      case "rest":
+        game.rest();
+        save();
+        break;
+      case "enter":
+        enterHut(
+          nearest(player, game.buildings, 5.12, (t) => t.kind === "hut"),
+        );
+        break;
+      case "go-in":
+        enterHut(selected);
+        break;
+      case "leave":
+        game.leave();
+        break;
+      case "ride":
+        game.ride();
+        break;
+      case "go-launch":
+        launch(selected);
+        break;
+      case "launch":
+        launch();
+        break;
+      case "blast":
+        if (game.inside) return;
+        game.pulse();
+        game.moved = true;
+        break;
+      case "map":
+        showMap();
+        break;
+      case "build":
+        showBuild();
+        break;
+      case "pause":
+        showPause();
+        break;
+      case "language":
+        options.en = !options.en;
+        writeStore("opts", JSON.stringify(options));
+        D0 = "";
+        O0 = 0;
+        renderHUD();
+        showPause();
+        break;
+      case "reset":
+        panel(
+          "reset",
+          tr("重开存档", "New game"),
+          "<p>" +
+            tr(
+              "将清除本机当前星球的进度。",
+              "Replace the current save on this device?",
+            ) +
+            '</p><div class="row">' +
+            action("pause", tr("取消", "Back"), "sea") +
+            action("erase", tr("清除重开", "Replace"), "red") +
+            "</div>",
+        );
+        break;
+      case "erase":
+        localStorage.removeItem("haven-v2");
+        erasing = true;
+        location.reload();
+        break;
+      case "cancel":
+        endPlacement();
+        break;
+      case "turn":
+        placement.rot += Math.PI / 4;
+        break;
+      case "confirm":
+        game.build(placement)
+          ? (endPlacement(), save())
+          : notice(tr("换块空地试试", "Find a clear spot"));
+        break;
+      case "move":
+        beginPlacement(selected.kind, selected);
+        break;
+      case "sell":
+        game.remove(selected) && closePanel();
+        break;
+      case "power":
+      case "up":
+        game.upgrade(e === "power" ? player : selected)
+          ? closePanel()
+          : notice(tr("材料还不够", "Need more parts"));
+        break;
+      case "find-car":
+        closePanel();
+        game.vehicle && distance(player, game.vehicle) > 3.81
+          ? ((game.waypoint = {
+              x: game.vehicle.x,
+              z: game.vehicle.z,
+              r: 1.7,
+            }),
+            notice(tr("已标记越野车位置", "Rover marked on the map")))
+          : game.driving || game.ride();
+        break;
+      case "inspect":
+        showBuilding(nearest(player, game.buildings, 3.84));
+        break;
+      case "workers":
+        showCrew();
+        break;
+      case "gear":
+        showGear();
+        break;
+      case "return":
+        recall();
+        break;
+      case "next":
+      case "raid":
+        callRaid();
+        break;
+      case "goal":
+        followQuest();
+        break;
+      case "unmark":
+        game.waypoint = null;
+        closePanel();
+        break;
+      case "exit":
+      case "close":
+        closePanel();
+        break;
+    }
+    dirty = true;
+  }
+}
+function dragPlan(e) {
+  const t = view.point(e.clientX, e.clientY),
+    s = offset(t, pointer.len, pointer.bearing + placement.focus.heading);
+  placement.rot += transport(placement, s);
+  Object.assign(placement, s);
+  validatePlacement();
+}
+canvas.addEventListener("pointerdown", (e) => {
+  if (modal || pointer || e.button > 0) return;
+  sound.start();
+  canvas.setPointerCapture(e.pointerId);
+  const t = e.clientX,
+    s = e.clientY;
+  if (
+    ((pointer = {
+      id: e.pointerId,
+      x: t,
+      y: s,
+      u: 0,
+      w: 0,
+      drag: false,
+      t: performance.now(),
+    }),
+    placement)
+  ) {
+    const n = view.point(t, s),
+      r = distance(n, placement) < placement.r + 1.38;
+    pointer.len = r ? distance(n, placement) : 0;
+    pointer.bearing = bearing(n, placement) - placement.focus.heading;
+    r || dragPlan(e);
+  } else game.dest = null;
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (!pointer || pointer.id !== e.pointerId) return;
+  if (placement) {
+    dragPlan(e);
+    return;
+  }
+  const t = e.clientX - pointer.x,
+    s = e.clientY - pointer.y,
+    n = Math.hypot(t, s);
+  if (n < 6 && !pointer.drag) return;
+  pointer.drag = true;
+  const r = Math.max(n, 39);
+  pointer.u = t / r;
+  pointer.w = s / r;
+  const o = byId("stick");
+  o.hidden = false;
+  o.style.left = pointer.x + "px";
+  o.style.top = pointer.y + "px";
+  o.firstChild.style.transform =
+    "translate(" + pointer.u * 36 + "px," + pointer.w * 36 + "px)";
+});
+function pointerUp(e) {
+  if (pointer?.id === e.pointerId) {
+    if (!pointer.drag && !modal && !placement && e.type === "pointerup") {
+      let t = performance.now();
+      if (t - hi < 345 && (!byId("notice").hidden || !byId("zone").hidden)) {
+        byId("notice").hidden = byId("zone").hidden = true;
+        pointer = null;
+        return;
+      }
+      hi = t;
+      const s = view.point(e.clientX, e.clientY);
+      if (game.inside) {
+        pointer = null;
+        for (const [r, o] of Object.entries(stations)) {
+          const a = view.screen(
+            o.x,
+            o.z,
+            r === "door" ? 0 : r === "desk" ? 1.96 : 1.39,
+          );
+          if (
+            Math.hypot(e.clientX - a.x, e.clientY - a.y) <
+            view.px * (r === "desk" ? 1.91 : 1.43)
+          )
+            return dispatch(
+              r === "door" ? "leave" : r === "bed" ? "rest" : "work",
+            );
+        }
+        game.inside.dest = {
+          x: clamp(s.x, -3.92, 3.92),
+          z: clamp(s.z, -2.17, 3.27),
+        };
+        return;
+      }
+      if (game.marker && ["heap", "fridge"].includes(game.marker.kind)) {
+        const r = game.marker,
+          o = view.screen(
+            r.x,
+            r.z,
+            r.kind === "heap" ? 2.62 : 3.87 + (r.y || 0),
+          );
+        if (
+          o.visible &&
+          Math.abs(o.x - e.clientX) < 55 &&
+          Math.abs(o.y - e.clientY - 10) < 23
+        )
+          return ((pointer = null), followQuest());
+      }
+      if (game.vehicle && !game.driving && distance(game.vehicle, s) < 2.16) {
+        if (((pointer = null), distance(game.vehicle, player) < 3.81))
+          return dispatch("ride");
+        game.dest = {
+          x: game.vehicle.x,
+          z: game.vehicle.z,
+        };
+        return;
+      }
+      const n = game.buildings.find((r) => {
+        const o = view.screen(r.x, r.z, 1.23);
+        return (
+          o.visible &&
+          Math.hypot(o.x - e.clientX, o.y - e.clientY) < (r.r + 0.35) * view.px
+        );
+      });
+      if (n) showBuilding(n);
+      else if (game.fridge && distance(game.fridge, s) < 3.19)
+        game.dest = {
+          x: game.fridge.x,
+          z: game.fridge.z,
+        };
+      else {
+        let r = nearest(s, game.piles, 1.94, (o) => !o.empty);
+        r ? game.approach(r) : (game.dest = s);
+      }
+    }
+    pointer = null;
+    byId("stick").hidden = true;
+  }
+}
+for (const e of ["pointercancel", "pointerup", "lostpointercapture"])
+  canvas.addEventListener(e, pointerUp);
+interfaceRoot.addEventListener("click", (e) => {
+  if (e.target === byId("veil")) return closePanel();
+  const t = e.target.closest("[data-act]");
+  t && dispatch(t.dataset.act);
+});
+window.addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  const t = e.code;
+  if (
+    (["Space", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(t) &&
+      e.preventDefault(),
+    sound.start(),
+    movie.active)
+  ) {
+    t === "Enter" && e.preventDefault();
+    t === "Escape" || t === "Space"
+      ? movie.stop()
+      : t === "Enter" && movie.next();
+    return;
+  }
+  if (placement) {
+    t === "Enter" && e.preventDefault();
+    const n = {
+      Escape: "cancel",
+      KeyR: "turn",
+      Enter: "confirm",
+    }[t];
+    if (n) return dispatch(n);
+    keys.add(t);
+    return;
+  }
+  if (modal) {
+    if (
+      t === "Escape" ||
+      {
+        KeyB: "build",
+        KeyE: "gear",
+        KeyM: "map",
+        KeyC: "workers",
+        KeyF: "detail",
+      }[t] === modal
+    )
+      return closePanel();
+    if (modal === "work" && /^Digit[1-4]$/.test(t))
+      return craft(Object.keys(recipes)[+t[5] - 1]);
+    if (modal === "work" && ["KeyB", "KeyF"].includes(t)) return closePanel();
+    modal === "build" &&
+      /^Digit[1-9]$/.test(t) &&
+      dispatch("pick-" + Object.keys(plans)[+t[5] - 1]);
+    modal === "gear" && t === "KeyU" && game.level < 6 && dispatch("power");
+    modal === "map" && t === "KeyH" && dispatch("return");
+    modal === "detail" &&
+      (t === "KeyG" && dispatch("move"),
+      t === "KeyU" &&
+        !["relay", "shuttle"].includes(selected.kind) &&
+        selected.level < 3 &&
+        dispatch("up"));
+    return;
+  }
+  if (game.inside) {
+    const n = {
+      KeyH: "leave",
+      KeyR: "rest",
+      KeyF: "work",
+      KeyQ: "work",
+      KeyB: "work",
+      KeyE: "gear",
+      Escape: "pause",
+    }[t];
+    if (n) return dispatch(n);
+    keys.add(t);
+    return;
+  }
+  const s = {
+    Space: "blast",
+    KeyQ: "goal",
+    KeyB: "build",
+    KeyC: "workers",
+    KeyM: "map",
+    Escape: "pause",
+    KeyE: "gear",
+    KeyF: interaction()[0],
+    KeyH: "return",
+  }[t];
+  if (s) return dispatch(s);
+  keys.add(t);
+});
+window.addEventListener("keyup", (e) => keys.delete(e.code));
+window.addEventListener("resize", resize);
+window.addEventListener("blur", stopInput);
+let erasing = false;
+window.addEventListener("pagehide", () => {
+  erasing || save();
+});
+document.addEventListener("visibilitychange", () => {
+  document.hidden
+    ? (stopInput(), erasing || save(), sound.ctx?.suspend())
+    : ((lastFrame = performance.now()), sound.ctx?.resume());
+});
+renderHUD();
+resize();
+let lastFrame = performance.now(),
+  lastSave = 0,
+  lastHUD = 0;
+function frame(e) {
+  const t = clamp((e - lastFrame) / 1e3, 0, 0.085);
+  if (((lastFrame = e), movie.active)) {
+    document.hidden || movie.draw(t);
+    requestAnimationFrame(frame);
+    return;
+  }
+  const s = (o, a) => +(keys.has("Key" + o) || keys.has("Arrow" + a));
+  let n = s("D", "Right") - s("A", "Left"),
+    r = s("S", "Down") - s("W", "Up");
+  if (placement) {
+    if (pointer) {
+      let o = view.screen(placement.x, placement.z);
+      n = +(o.x > view.w - 44) - (o.x < 44);
+      r = +(o.y > view.h - 85) - (o.y < 70);
+    }
+    if (n || r) {
+      for (const o of [placement, placement.focus]) {
+        const a = step(o, n * t * 7, r * t * 7, placement.focus.heading);
+        o === placement
+          ? (placement.rot += transport(o, a))
+          : (o.heading += transport(o, a));
+        Object.assign(o, a);
+      }
+      validatePlacement();
+    }
+  }
+  if (!placement && !modal) {
+    if (
+      (game.tick(
+        t,
+        pointer?.drag ? pointer.u : n,
+        pointer?.drag ? pointer.w : r,
+      ),
+      movie.active)
+    ) {
+      requestAnimationFrame(frame);
+      return;
+    }
+    sound.battle !== game.combat && ((sound.battle = game.combat), sound.mix());
+  }
+  (dirty || e - lastHUD > 99) && (refreshHUD(), (lastHUD = e));
+  (!modal || e - lastHUD < 1) &&
+    (view.draw(game, modal ? 0 : t, placement),
+    drawOverlay(modal ? 0 : t),
+    updateArrow());
+  e - lastSave > 4e3 &&
+    !erasing &&
+    !modal &&
+    !placement &&
+    (save(), (lastSave = e));
+  requestAnimationFrame(frame);
+}
+game.tick(0);
+(!game.storySeen || game.ending) && playStory(!!game.ending);
+frame(lastFrame);
+byId("loading").hidden = true;
