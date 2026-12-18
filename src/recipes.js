@@ -8,11 +8,11 @@ const recipes = {
       kind: "magnet",
     },
     scatter: {
-      name: "霰弹枪",
-      en: "Scatter gun",
+      name: "废铁炮散射器",
+      en: "Cannon splitter",
       cost: [21, 2, 15],
-      desc: "每次额外射出两颗弹丸",
-      tip: "Two extra pellets per shot",
+      desc: "废铁炮额外射出两颗弹丸",
+      tip: "Two extra scrap cannon rounds",
       kind: "scatter",
     },
     car: {
@@ -22,6 +22,22 @@ const recipes = {
       desc: "停在屋外，速度翻倍，可两栖",
       tip: "Parked outside. Fast & amphibious.",
       kind: "rover",
+    },
+    bike: {
+      name: "追风摩托",
+      en: "Wind bike",
+      kind: "bike",
+      cost: [14, 1, 12],
+      desc: "两轮轻型高速摩托",
+      tip: "Lightweight, high speed",
+    },
+    trike: {
+      name: "拓荒三轮",
+      en: "Hauler",
+      kind: "trike",
+      cost: [22, 1, 18],
+      desc: "三轮货斗，背包 +16 格",
+      tip: "Cargo bed, +16 slots",
     },
     radio: {
       name: "深空通讯器",

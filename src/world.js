@@ -7,90 +7,173 @@ import {
   zones,
   nearest,
   lakes,
-  scrapTypes,
 } from "./planet.js";
-function generateWorld() {
-  const e = rng(42875),
-    t = (u) => u[Math.floor(e() * u.length)],
-    s = [],
-    n = [],
-    r = [];
-  function o(u, v, k, b = 1, g = 0, y = 0, S = 0) {
-    const $ = {
-      kind: u,
-      x: v,
-      z: k,
-      s: b,
-      rot: g,
-      r: y,
-      lean: S,
-    };
-    s.push($);
-    y && n.push($);
+
+// The same footprints drive both terrain grading and the obstacle exclusion zones.
+export const clearings = [
+  [1, 0, 10.8, 0.24],
+  [18, -7, 6, 1.6],
+  [-22, -19, 7, 1.75],
+  [-6, 19, 6, 0.65],
+  [-26, -4, 7.8, 1.3],
+  [29, 7, 7, 1.05],
+  [61.5, -20, 7.2, 2.1],
+  [-64, -12, 7.5, 1.5],
+  [91, 17, 7.5, 1.85],
+  [108, -4, 6.5, 1.35],
+  [-37, 34, 7.4, 1.7],
+  [-5, -30, 8, 2.2],
+].map(([x, z, r, height]) => ({ x, z, r, height }));
+
+export const heaps = [
+  {
+    model: "salvagePod",
+    contents: ["cell", "tin", "scrap", "cell", "scrap"],
+    tint: 0x42e8ec,
+  },
+  {
+    model: "tyreYard",
+    contents: ["rim", "scrap", "rim", "sack", "tin"],
+    tint: 0xffac43,
+  },
+  {
+    model: "compost",
+    contents: ["peel", "sack", "peel", "tin", "sack"],
+    tint: 0xace348,
+  },
+  {
+    model: "hull",
+    contents: ["scrap", "rim", "tin", "scrap", "sack"],
+    tint: 0xff7744,
+  },
+  {
+    model: "heap",
+    contents: ["sack", "scrap", "peel", "tin", "rim"],
+    tint: 0xaacd54,
+  },
+];
+
+export function pileData(id, type, size) {
+  const count = [6, 10, 15, 21][size],
+    scale = [0.68, 0.9, 1.12, 1.4][size];
+  return {
+    id,
+    type,
+    kind: "heap",
+    s: scale,
+    r: 1.48 * scale,
+    count,
+    remaining: count,
+  };
+}
+
+export function generateWorld() {
+  const random = rng(42875),
+    pick = (list) => list[Math.floor(random() * list.length)];
+  const decor = [],
+    solid = [],
+    piles = [];
+  function add(kind, x, z, s = 1, rot = 0, r = 0, lean = 0) {
+    const item = { kind, x, z, s, rot, r, lean };
+    decor.push(item);
+    if (r) solid.push(item);
   }
-  const a = (u, v) =>
-      !nearest(u, n, v + 5, (k) => distance(u, k) < v + k.r) &&
-      !nearest(u, lakes, v + 10, (k) => distance(u, k) < v + k.r),
-    i = (u, v) =>
-      r.push({
-        x: u,
-        z: v,
-        id: r.length,
-        r: 1.49,
-        kind: "heap",
-        rot: e() * 6.28,
-      });
-  i(2.78, -3.56);
-  i(-2.9, 5.67);
-  i(6.5, 4.7);
-  i(-3, -14);
-  o("wreck", -5.42, -7.8, 1.26, 0.64, 2.23, -0.98);
-  o("flag", -2.3, -6.54, 0.92, -0.34, 0.2);
-  o("shroom", 7, -9.86, 1.69, -0.53, 0.84);
-  o("sprout", 5.8, -8, 1.2, -0.32);
-  o("coral", -6.58, -1.73, 0.72, -0.2, 0.48);
-  o("rock", -7.57, -1.18, 1.532, 0.45, 1.09);
-  o("tree", 6.99, -0.68, 1.02, -0.6, 0.58);
-  o("tree", -8.53, -4.31, 1.22, 2.53, 0.74);
-  o("tree", 1.34, -14.11, 1.18, 1.02, 0.66);
-  o("tree", -7.86, 10.48, 0.95, 0.4, 0.58);
-  o("shroom", 5.62, 10.146, 1.52, -0.29, 0.71);
-  o("rock", 4.9, -12.61, 1.4, 0.11, 0.92);
-  o("crag", -9.97, -12.32, 1.67, 1.15, 1.99);
-  o("crag", -7.76, -14.71, 1.37, 0.11, 1.55);
-  o("crag", 10.93, -14.21, 1.24, -0.43, 1.715);
-  o("sprout", -4.84, -4.858, 1.28);
-  o("sprout", 6.68, 1.05, 0.914);
-  o("rock", -4.27, 1.46, 0.76, 0.41, 0.51);
-  o("coral", -5.42, 8, 0.666);
-  for (const u of zones.slice(1)) {
-    const { kind: v, x: k, z: b, id: g } = u;
-    o(
-      v,
-      k,
-      b,
-      [0, 2.04, 2.25, 2.61, 1.87, 1.586, 2.25][g],
-      -0.44,
-      [0, 2.28, 1.34, 1, 2.05, 4, 1.13][g],
+  function heap(x, z, type, size) {
+    piles.push({
+      ...pileData(piles.length, type, size),
+      x,
+      z,
+      rot: random() * Math.PI * 2,
+    });
+  }
+  // Starter deposits sit along the paths, leaving the central building site clear.
+  heap(4.15, -3.95, 0, 1);
+  heap(-5.68, 4.12, 1, 2);
+  heap(8.55, 3.45, 2, 0);
+  heap(-1.8, -12.9, 3, 3);
+  heap(-9.4, -2.85, 4, 1);
+  add("wreck", -8.55, -9.7, 1.21, 0.65, 2.23, -0.98);
+  add("flag", -6.5, -8.4, 0.91, -0.34, 0.19);
+  add("shroom", 9.9, -9.8, 1.4, -0.53, 0.8);
+  add("sprout", 8.6, -9, 1.15);
+  add("tree", 12.8, -2, 1.03, -0.6, 0.59);
+  add("tree", -11.7, -5.8, 1.02, 2.53, 0.67);
+  add("tree", 3.82, -13.18, 1.02, 0.81, 0.63);
+  add("tree", -9.6, 10.4, 0.96, 0.45, 0.55);
+  add("shroom", 7.3, 10.63, 1.08, -0.29, 0.55);
+  add("coral", -10.62, 1.3, 0.76, 0.36, 0.45);
+  add("rock", -11.12, -0.26, 1.27, 0.45, 0.82);
+  add("rock", 12.85, 2, 1.32, 0.45, 0.92);
+  for (let i = 0; i < 14; i++) {
+    const x = -13 + 2 * i;
+    if (Math.abs(x - 4) < 2 || Math.abs(x + 2) < 2) continue;
+    add(
+      i % 4 === 0 ? "fir" : "crag",
+      x,
+      -15.68 + 1.34 * Math.cos(x * 0.43),
+      0.76 + random() * 0.8,
+      random() * 4,
+      1.12,
     );
   }
-  const c = () => ({
-      x: (e() - 0.5) * circumference,
-      z: planetRadius * Math.asin(e() * 2 - 1),
-    }),
-    d = (u, v) =>
-      !(Math.abs(u.x) < 10 && Math.abs(u.z) < 15) &&
-      a(u, v) &&
-      !nearest(u, r, v + 1.97);
-  for (let u = 0; u < 210; u++) {
-    const v = c();
-    d(v, 2.7) && i(v.x, v.z);
+  for (const { kind, x, z, id } of zones.slice(1))
+    add(
+      kind,
+      x,
+      z,
+      [0, 2.04, 2.25, 2.61, 1.87, 1.586, 2.25][id],
+      -0.44,
+      [0, 2.28, 1.34, 1, 2.05, 4, 1.13][id],
+    );
+  const point = () => ({
+    x: (random() - 0.5) * circumference,
+    z: planetRadius * Math.asin(random() * 2 - 1),
+  });
+  const overlaps = (p, group, r) =>
+    group.some(
+      (item) =>
+        Math.abs(item.z - p.z) < r + item.r && distance(p, item) < item.r + r,
+    );
+  const open = (p, r) =>
+    !(Math.abs(p.x) < 14 && Math.abs(p.z) < 16) &&
+    ![clearings, solid, lakes, piles].some((group) => overlaps(p, group, r));
+  for (let i = 0; i < 350; i++) {
+    const p = point(),
+      size = pick([0, 1, 1, 2, 2, 3]);
+    if (!open(p, 1.7 + size * 0.4)) continue;
+    const localType = [4, 1, 2, 2, 0, 3, 0][nearest(p, zones).id];
+    heap(p.x, p.z, random() < 0.53 ? localType : pick([0, 1, 2, 3, 4]), size);
   }
-  for (let u = 0; u < 1130; u++) {
-    let v = c();
-    if (!d(v, 1.25)) continue;
-    let k = nearest(v, zones).id,
-      b = t([
+  const radius = {
+    tree: 0.55,
+    orchid: 0.55,
+    thorn: 0.83,
+    fir: 0.58,
+    spire: 1.63,
+    crag: 1.31,
+    rock: 0.71,
+    coral: 0.49,
+    palm: 0.29,
+    shroom: 0.5,
+    car: 1.15,
+    ship: 2.27,
+    crystal: 0.55,
+    worm: 0.33,
+    dish: 0.53,
+  };
+  // Cluster the tall silhouettes into groves, leaving broad gaps between them.
+  for (let i = 0; i < 240; i++) {
+    const centre = point(),
+      region = nearest(centre, zones).id;
+    const cold = region === 4 || region === 5 || Math.abs(centre.z) > 45;
+    const local = ["tree", "car", "shroom", "worm", "dish", "ship", "crystal"][
+      region
+    ];
+    for (let j = 0; j < 4; j++) {
+      const p = j
+        ? offset(centre, 1.6 + random() * 3, random() * 6.28)
+        : centre;
+      let kind = pick([
         "rock",
         "tree",
         "tree",
@@ -99,63 +182,37 @@ function generateWorld() {
         "coral",
         "rock",
         "shroom",
-        ["tree", "car", "shroom", "worm", "dish", "crystal", "crystal"][k],
-        ["tree", "rock", "shroom", "worm", "crystal", "ship", "crystal"][k],
+        local,
+        local,
       ]);
-    const g = k === 4 || k === 5 || Math.abs(v.z) > 45;
-    g && ["tree", "palm"].includes(b) && (b = "fir");
-    k === 6 && b === "palm" && (b = "thorn");
-    k === 2 && b === "tree" && (b = "orchid");
-    b === "rock" && u % 3 === 0 && (b = g ? "spire" : "crag");
-    const y = ["tree", "orchid"].includes(b)
-        ? 0.76 + e() * 0.534
-        : b === "palm"
-          ? 1.33 + e() * 0.639
-          : 0.83 + e() * 0.849,
-      S =
-        ({
-          tree: 0.548,
-          orchid: 0.548,
-          thorn: 0.83,
-          fir: 0.58,
-          spire: 1.63,
-          crag: 1.312,
-          rock: 0.71,
-          coral: 0.487,
-          palm: 0.29,
-          shroom: 0.496,
-          car: 1.15,
-          ship: 2.269,
-          crystal: 0.553,
-          worm: 0.327,
-          dish: 0.53,
-        }[b] || 0) * y;
-    a(v, S) && o(b, v.x, v.z, y, e() * 4.4 - 2.2, S);
+      if (cold && ["tree", "palm"].includes(kind)) kind = "fir";
+      if (region === 6 && kind === "palm") kind = "thorn";
+      if (region === 2 && kind === "tree") kind = "orchid";
+      if (kind === "rock" && i % 3 === 0) kind = cold ? "spire" : "crag";
+      const scale = (kind === "palm" ? 1.26 : 0.76) + random() * 0.64;
+      const footprint = (radius[kind] || 0) * scale;
+      if (open(p, Math.max(footprint, 0.85)))
+        add(kind, p.x, p.z, scale, random() * 4.4 - 2.2, footprint);
+    }
   }
-  return {
-    decor: s,
-    solid: n,
-    piles: r,
-  };
+  return { decor, solid, piles };
 }
-function scatterLoot(e, t, s) {
-  const n = rng(t),
-    r = [];
-  for (let o = 0; o < 11; o++) {
-    const a = n() * Math.PI * 2,
-      i = 1.32 * Math.sqrt(o / 11),
-      c = offset(e, i, a);
-    r.push({
-      ...c,
-      id: s + o,
-      pile: e.id,
-      kind: o === 5 ? "cell" : scrapTypes[o % 5],
-      rot: n() * 6.28,
-      lean: n() - 0.5,
-      s: 0.76 + n() * 0.35,
-      y: Math.max(0, 0.64 - 0.52 * i) + n() * 0.148,
-    });
-  }
-  return r;
+
+export function scatterLoot(pile, seed, firstId) {
+  const random = rng(seed),
+    contents = heaps[pile.type].contents;
+  return Array.from({ length: pile.count }, (_, i) => {
+    const angle = random() * 6.28,
+      radial = Math.sqrt(i / pile.count);
+    return {
+      ...offset(pile, pile.r * 0.91 * radial, angle),
+      id: firstId + i,
+      pile: pile.id,
+      kind: i === 5 ? "cell" : contents[i % contents.length],
+      rot: random() * 6.28,
+      lean: random() - 0.5,
+      s: 0.69 + random() * 0.42,
+      y: Math.max(0, 0.66 - 0.7 * radial) * pile.s + random() * 0.148,
+    };
+  });
 }
-export { generateWorld, scatterLoot };

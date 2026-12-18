@@ -1,3 +1,4 @@
+import { packValue, capacity } from "./equipment.js";
 import { clamp, distance, zones, nearest } from "./planet.js";
 function climate(e) {
   const t = e.time * 3 + 480,
@@ -39,6 +40,18 @@ function climate(e) {
 }
 function objective(e) {
   const t = (s) => e.buildings.some((n) => n.kind === s);
+  const need = !t("hut") || !t("tower") ? 12 : 3;
+  if (
+    !e.raid &&
+    !e.inside &&
+    !e.waypoint &&
+    (e.bag.length >= capacity(e) ||
+      (!e.fridge &&
+        !t("wall") &&
+        e.metal < need &&
+        e.metal + packValue(e.bag) >= need))
+  )
+    return "recycle";
   return e.raid
     ? "defend"
     : e.waypoint

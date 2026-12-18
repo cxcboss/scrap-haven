@@ -1,3 +1,7 @@
+import { Fence } from "./fences.js";
+import { heaps } from "./world.js";
+import { weapons, vehicleTypes } from "./equipment.js";
+
 import {
   WebGLRenderer,
   Vector3,
@@ -54,6 +58,25 @@ import {
   makeTerrain,
   plantGround,
 } from "./terrain.js";
+function addRoadWheels(mesh, kind) {
+  const wheels =
+    kind === "bike"
+      ? [
+          [0, 0.97],
+          [0, -0.93],
+        ]
+      : [
+          [0, 0.97],
+          [-0.86, -0.92],
+          [0.86, -0.92],
+        ];
+  for (const [x, z] of wheels) {
+    const wheel = model("roadWheel");
+    wheel.position.set(x, 0.426, z);
+    mesh.add(wheel);
+  }
+}
+
 function makeRing(e, t, s, n = 1) {
   const r = new RingGeometry(e - t, e, 64);
   r.rotateX(-Math.PI / 2);
@@ -326,6 +349,7 @@ class WorldView {
     this.vapor.frustumCulled = false;
     this.globe.add(this.vapor);
     this.fx = [];
+    this.fences = new Map();
     this.props = new Map();
     this.pilot = new Pilot();
     this.char = this.pilot.body;
@@ -537,6 +561,39 @@ class WorldView {
           : t === "wall"
             ? r.scale.setScalar(1.79)
             : t !== "hut" && r.scale.setScalar(t === "farm" ? 1.4 : 1.185);
+    if (t === "bike" || t === "trike") {
+      addRoadWheels(r, t);
+      r.rotation.y = 1.46;
+      r.scale.setScalar(1.51);
+      r.position.y = 0.5;
+    }
+    if (weapons[t]) {
+      r.rotation.order = "YXZ";
+      r.rotation.set(-0.4, 1.58, -0.18);
+      r.scale.setScalar(t === "gun" ? 2.65 : 1.75);
+      r.position.set(-1.06, 1.2, 0);
+    }
+    if (t === "wall") {
+      r.visible = false;
+      for (let i = 0; i < 10; i++) {
+        const a = (i * 2 * Math.PI) / 10,
+          rail = model("fenceRail"),
+          post = model("fencePost");
+        rail.position.set(2 * Math.sin(a), 1.12, 2 * Math.cos(a));
+        rail.rotation.y = a;
+        post.position.set(
+          2.11 * Math.sin(a + 0.314),
+          1.12,
+          2.11 * Math.cos(a + 0.314),
+        );
+        rail.scale.x = 1.33;
+        s.add(rail, post);
+      }
+    }
+    if (["sack", "scrap", "peel", "tin", "rim", "cell"].includes(t)) {
+      r.scale.setScalar(5.65);
+      r.position.y = t === "sack" ? -0.33 : 0.54;
+    }
     const o = new WebGLRenderTarget(154, 154, {
       samples: 4,
     });
@@ -627,10 +684,12 @@ class WorldView {
           this.dust.setColorAt(u++, new Color(U)));
       },
       y = this.char;
-    y.visible = !t.driving;
+    const riding = t.driving && t.vehicle.kind !== "rover";
+    y.visible = !t.driving || riding;
+    y.scale.setScalar(riding ? 1 : 1.18);
     place(y, r, 0.02);
     const S = t.aim || t.pull;
-    this.pilot.equip(t.gear, !!t.aim);
+    this.pilot.equip(t.gear, !!t.aim, t.pull && !t.aim ? "gun" : t.weapon);
     this.pilot.pose(
       r,
       s,
@@ -640,6 +699,7 @@ class WorldView {
       true,
       r.water,
       !!S,
+      riding,
     );
     y.updateMatrixWorld(true);
     this.mouth = this.pilot.muzzle.getWorldPosition(new Vector3());
@@ -653,7 +713,7 @@ class WorldView {
     this.mouth.applyMatrix4(a.matrixWorld.clone().invert());
     t.driving || b(r, 0.591);
     this.base.visible = true;
-    drapeRing(this.base, r, t.driving ? 1.54 : 0.64);
+    drapeRing(this.base, r, t.driving ? 1.54 : 0.74);
     this.base.material.color.set(
       r.inv > 0.5 ? 16737622 : r.water ? 10353407 : 16772498,
     );
@@ -672,7 +732,12 @@ class WorldView {
       )
         return;
       let O = this.props.get(p);
-      const Q = p.boss && p.zone ? "guardian" + p.zone : p.kind;
+      const Q =
+        E === 6
+          ? heaps[p.type].model
+          : p.boss && p.zone
+            ? "guardian" + p.zone
+            : p.kind;
       if (!O) {
         if (((O = model(Q)), a.add(O), this.props.set(p, O), Q === "rover"))
           for (let D of [-1, 1])
@@ -681,6 +746,7 @@ class WorldView {
               fe.position.set(1.066 * D, 0.51, F * 1.217);
               O.add(fe);
             }
+        if (Q === "bike" || Q === "trike") addRoadWheels(O, Q);
         if (Q === "hut")
           for (let D of [-1, 1]) {
             let F = flare("#ffae28");
@@ -756,7 +822,7 @@ class WorldView {
         b(p, 0.424);
       }
       if (E === 6) {
-        const D = (p.remaining ?? 11) / 11;
+        const D = p.remaining / p.count;
         Le *= 0.57 + 0.43 * Math.sqrt(D);
         b(p, 1.76 * Le);
         for (let F = 0; F < 4; F++) {
@@ -768,9 +834,9 @@ class WorldView {
           );
           g(
             Pe,
-            0.79 + fe * 1.117,
+            (0.82 + fe * 1.117) * Le,
             0.117 * Math.sin(Math.PI * fe),
-            11192392,
+            heaps[p.type].tint,
             1.73,
           );
         }
@@ -817,7 +883,27 @@ class WorldView {
             0.094,
             16763701,
           );
-        Q === "wall" && p.armor <= 0 && (ee = 1.53);
+      }
+      if (E === 4) {
+        const id = p.job === 1 ? t.teams[p.slot % 3] : null;
+        if (id !== O.userData.weapon) {
+          O.clear();
+          if (id) {
+            const weapon = model(id);
+            weapon.position.set(0.41, 0.44, 0.31);
+            weapon.scale.setScalar(0.45);
+            O.add(weapon);
+          }
+          O.userData.weapon = id;
+        }
+        if (id) {
+          const weapon = O.children[0],
+            wind = p.recoil || 0;
+          weapon.rotation.x = -wind;
+          weapon.rotation.y =
+            weapons[id].type === 0 ? Math.sin(wind * 15) * 1.12 : 0;
+          weapon.position.z = 0.28 - wind * 0.46;
+        }
       }
       if (
         (E === 3 &&
@@ -841,11 +927,12 @@ class WorldView {
           (je += Math.abs(ee) * 1.308),
           p.load && g(p, 1.247, 0.139, 16753698)),
         E === 5 && p.junk && ((Z += 16 * o), (ee += 18 * o)),
-        Q === "rover")
+        !!vehicleTypes[Q])
       ) {
         const D = t.driving ? Math.min(1, Math.hypot(r.vx, r.vz) / 10) : 0;
         je = t.driving ? -0.32 * r.water + 0.028 * Math.sin(25 * o) * D : 0;
-        for (const F of O.children) F.rotation.x = (p.travel || 0) / 0.535;
+        for (const F of O.children)
+          F.rotation.x = (p.travel || 0) / (Q === "rover" ? 0.535 : 0.42);
         if (t.driving) {
           const F = O.userData.direction ?? Z;
           Z = O.userData.direction =
@@ -857,7 +944,7 @@ class WorldView {
         if (this.light < 0.43)
           for (let F of [-1, 1])
             g(step(p, 0.659 * F, 1.947, Z), 1.036, 0.16, 16772526);
-        b(p, 1.87, 2.19);
+        b(p, Q === "bike" ? 0.81 : 1.7, 2.03);
       }
       place(O, p, je, Z);
       O.rotateZ(ee);
@@ -865,7 +952,7 @@ class WorldView {
       O.userData.original && (O.material = O.userData.original);
       const _e = n || r;
       if (
-        (E === 0 || E === 2 || (Q === "rover" && !t.driving)) &&
+        (E === 0 || E === 2 || (vehicleTypes[Q] && !t.driving)) &&
         distance(p, _e) < 10
       ) {
         const D = this.screen(_e.x, _e.z),
@@ -895,7 +982,29 @@ class WorldView {
     for (let p of t.piles) p.empty || R(p, 6);
     for (let p of t.loot)
       (p.pull || Math.abs(p.z - this.focus.z) < 22) && R(p, 1);
-    for (let p of t.buildings) R(p, 2);
+    const visibleFences = new Set();
+    const drawFence = (site) => {
+      if (
+        site === n?.moving ||
+        distance(this.focus, site) > this.vw + site.r + 25
+      )
+        return;
+      visibleFences.add(site);
+      if (!this.fences.has(site)) {
+        const ring = new Fence(site === n);
+        this.fences.set(site, ring);
+        a.add(ring);
+      }
+      this.fences.get(site).sync(site);
+    };
+    for (let p of t.buildings) p.kind === "wall" ? drawFence(p) : R(p, 2);
+    if (n?.kind === "wall") drawFence(n);
+    for (const [site, ring] of this.fences) {
+      if (visibleFences.has(site)) continue;
+      a.remove(ring);
+      ring.dispose();
+      this.fences.delete(site);
+    }
     for (let p of t.enemies) R(p, 3);
     for (let p of t.crew) R(p, 4);
     for (let p of t.shots) R(p, 5);
@@ -930,7 +1039,7 @@ class WorldView {
         p.name = n.kind;
         a.add(p);
       }
-      this.ghost.visible = true;
+      this.ghost.visible = n.kind !== "wall";
       place(this.ghost, n, 0.068, n.rot);
       this.ghost.scale.setScalar(modelScales[n.kind] || 1);
       this.ghost.material.color.set(n.ok ? 12845020 : 16731481);

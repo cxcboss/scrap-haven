@@ -1,4 +1,13 @@
 import {
+  baseCapacity,
+  capacity,
+  inventory,
+  materials,
+  vehicleTypes,
+  xpCosts,
+} from "./equipment.js";
+import { combat } from "./combat.js";
+import {
   clamp,
   distance,
   bearing,
@@ -16,7 +25,10 @@ import { objective, waterDepth } from "./objectives.js";
 import { findPath } from "./path.js";
 import {
   plans,
-  levelCosts,
+  fenceRadius,
+  fenceArmor,
+  onFence,
+  canEnclose,
   crewLimit,
   origin,
   moveToward,
@@ -25,7 +37,7 @@ import {
 } from "./buildings.js";
 function createGame(saved, onEvent = () => {}) {
   const { decor: decor, solid: solids, piles: piles } = generateWorld(),
-    loot = piles.flatMap((f) => scatterLoot(f, 235 + f.id, 1e4 + f.id * 12)),
+    loot = piles.flatMap((f) => scatterLoot(f, 235 + f.id, 1e4 + f.id * 24)),
     player = {
       x: 0,
       z: 0,
@@ -45,6 +57,15 @@ function createGame(saved, onEvent = () => {}) {
       decor: decor,
       solid: solids,
       piles: piles,
+      version: 3,
+      sandbox: true,
+      xp: 0,
+      weapon: "gun",
+      unlocked: ["blade", "gun"],
+      teams: ["blade", "gun", "gun"],
+      packLevel: 0,
+      bag: [],
+      nextEncounter: 19,
       gear: {},
       vehicle: null,
       driving: false,
@@ -87,31 +108,55 @@ function createGame(saved, onEvent = () => {}) {
     },
     emit = (f, l = player, m) => onEvent(f, l, m),
     home = () => game.buildings.find((f) => f.kind === "hut"),
-    enough = ([f, l, m = 0]) =>
-      game.metal >= f && game.cores >= l && game.coins >= m,
-    pay = (f) =>
-      enough(f)
-        ? ((game.metal -= f[0]),
-          (game.cores -= f[1]),
-          (game.coins -= f[2] || 0),
-          true)
-        : false,
-    blocked = (f, l, m) =>
-      [...lakes, ...solids, ...game.buildings].some(
-        (M) =>
-          M !== m &&
-          Math.abs(M.z - f.z) < M.r + l &&
-          distance(f, M) < M.r + l - 0.015,
-      );
-  function valid(f) {
+    enough = ([metal, cores, coins = 0]) =>
+      game.metal >= metal &&
+      game.cores >= cores &&
+      (game.sandbox || game.coins >= coins);
+  function pay(cost) {
+    if (!enough(cost)) return false;
+    game.metal -= cost[0];
+    game.cores -= cost[1];
+    if (!game.sandbox) game.coins -= cost[2] || 0;
+    return true;
+  }
+  const { playerAttack, escort } = combat(game, emit, hit, fire);
+  function blocked(point, radius, ignore) {
+    return [lakes, solids, game.buildings].some((group) =>
+      group.some(
+        (item) =>
+          item !== ignore &&
+          item.kind !== "wall" &&
+          Math.abs(item.z - point.z) < item.r + radius &&
+          distance(point, item) < item.r + radius - 0.015,
+      ),
+    );
+  }
+  function touchesPile(point, radius) {
+    return nearest(
+      point,
+      piles,
+      radius + 2.2,
+      (pile) => !pile.empty && distance(point, pile) < radius + pile.r,
+    );
+  }
+  function valid(site) {
+    if (
+      game.raid &&
+      (site.moving === home() || site.moving?.id === game.launchPending)
+    )
+      return false;
+    if (site.kind === "wall") return canEnclose(site, game.buildings);
+    const radius = site.r;
     return (
-      !blocked(f, f.r, f.moving) &&
-      distance(f, player) > f.r + 0.45 &&
-      (!game.fridge || distance(game.fridge, f) > f.r + 1) &&
-      (!game.raid ||
-        (f.moving !== home() && f.moving?.id !== game.launchPending)) &&
-      !nearest(f, piles, f.r + 1.45, (l) => !l.empty) &&
-      (!game.vehicle || distance(f, game.vehicle) > f.r + 1.45 || game.driving)
+      !blocked(site, radius, site.moving) &&
+      !game.buildings.some((b) => onFence(site, b, radius + 0.22)) &&
+      distance(site, player) >
+        radius + (game.driving ? game.vehicle.r : 0.45) &&
+      (!game.fridge || distance(game.fridge, site) > radius + 1) &&
+      !touchesPile(site, radius) &&
+      (!game.vehicle ||
+        distance(site, game.vehicle) > radius + game.vehicle.r ||
+        game.driving)
     );
   }
   function free(f, l, m = 1.8) {
@@ -121,7 +166,7 @@ function createGame(saved, onEvent = () => {}) {
         !blocked(A, l) &&
         distance(A, player) > l + 0.5 &&
         (!game.vehicle || distance(A, game.vehicle) > l + 1.52) &&
-        !nearest(A, piles, l + 1.47, (P) => !P.empty)
+        !touchesPile(A, l)
       )
         return A;
     }
@@ -177,28 +222,39 @@ function createGame(saved, onEvent = () => {}) {
     });
     emit("out", f);
   }
-  function craft(f) {
-    const l = recipes[f];
-    if (!game.inside || !l || game.gear[f] || !pay(l.cost)) return false;
-    if (((game.gear[f] = true), f === "car")) {
-      const m = game.buildings.find((P) => P.id === game.inside.house),
-        A =
-          [1, -1, 1.27, -1.27, 1.51, -1.51, 2, -2]
-            .map((P) => offset(m, 5.28, m.rot + P * 0.78))
-            .find(
-              (P) =>
-                !blocked(P, 1.42) &&
-                !nearest(P, piles, 2.65, (T) => !T.empty) &&
-                (!game.fridge || distance(game.fridge, P) > 2.54),
-            ) || free(m, 1.46, 5.23);
-      game.vehicle = {
-        ...A,
-        kind: "rover",
-        rot: m.rot + 0.83,
-        r: 1.16,
-      };
+  // One vehicle is in the field at a time. Others remain in the garage.
+  function deploy(kind, fromWorkshop = false) {
+    const spec = vehicleTypes[kind];
+    if (!spec || game.driving || (game.inside && !fromWorkshop)) return false;
+    if (
+      kind !== "trike" &&
+      game.bag.length + game.pulls.length > baseCapacity(game)
+    )
+      return false;
+    const centre = game.inside
+      ? game.buildings.find((b) => b.id === game.inside.house)
+      : player;
+    const spot = free(centre, spec.r + 0.11, game.inside ? 4.9 : 2.42);
+    if (distance(centre, spot) < 1) return false;
+    if (!game.gear[spec.key] && !pay([0, 0, spec.price])) return false;
+    game.gear[spec.key] = true;
+    game.vehicle = { ...spot, kind, rot: centre.rot + 0.65, r: spec.r };
+    game.dest = null;
+    if (!game.inside) emit("motor", spot);
+    return true;
+  }
+  function craft(key) {
+    const recipe = recipes[key];
+    if (!game.inside || !recipe || !enough(recipe.cost) || game.gear[key])
+      return false;
+    game.gear[key] = true;
+    if (vehicleTypes[recipe.kind] && !deploy(recipe.kind, true)) {
+      delete game.gear[key];
+      return false;
     }
-    return (emit("crafted", player, f), true);
+    pay(recipe.cost);
+    emit("crafted", player, key);
+    return true;
   }
   function ride() {
     if (!game.vehicle || game.inside || distance(player, game.vehicle) > 3.81)
@@ -271,7 +327,7 @@ function createGame(saved, onEvent = () => {}) {
       (A && (!game.buildings.includes(A) || A.kind !== l)) ||
       !valid({
         ...f,
-        r: T.r,
+        r: A?.r ?? T.r,
       }) ||
       (!home() && l !== "hut") ||
       (l === "shuttle" && (!game.gear.radio || game.cleared.length < 2)) ||
@@ -327,11 +383,29 @@ function createGame(saved, onEvent = () => {}) {
   }
   function upgrade(f) {
     if (f === player) {
-      if (game.level >= 6 || !pay(levelCosts[game.level])) return false;
+      if (game.level >= 6) return false;
+      const cost = xpCosts[game.level];
+      if (!game.sandbox) {
+        if (game.xp < cost) return false;
+        game.xp -= cost;
+      }
       game.level++;
       player.hp = maxHP();
     } else {
-      if (f.level >= 3 || !pay(upgradeCost(f))) return false;
+      if (!game.buildings.includes(f) || f.level >= 3) return false;
+      if (
+        f.kind === "wall" &&
+        !canEnclose(
+          { ...f, moving: f, r: fenceRadius(f.level + 1) },
+          game.buildings,
+        )
+      )
+        return false;
+      if (!pay(upgradeCost(f))) return false;
+      if (f.kind === "wall") {
+        f.r = fenceRadius(f.level + 1);
+        f.armor = fenceArmor(f.level + 1);
+      }
       f.level++;
       f.age = 0;
       f.disabled = 0;
@@ -357,7 +431,7 @@ function createGame(saved, onEvent = () => {}) {
     for (let m of l) {
       game.metal += m[0];
       game.cores += m[1];
-      game.coins += m[2] || 0;
+      if (!game.sandbox) game.coins += m[2] || 0;
     }
     return (
       game.buildings.splice(game.buildings.indexOf(f), 1),
@@ -379,25 +453,28 @@ function createGame(saved, onEvent = () => {}) {
       });
       game.jobs[0]++;
     }
+    if (game.crew.length === 7) for (let j = 0; j < 3; j++) assign(0, 1);
   }
-  function assign(f, l) {
-    if (game.jobs[f] > 0 && f !== l) {
-      game.jobs[f]--;
-      game.jobs[l]++;
-      for (let m of game.crew) {
-        m.job =
-          m.idx < game.jobs[0]
-            ? 0
-            : m.idx < game.jobs[0] + game.jobs[1]
-              ? 1
-              : 2;
-        m.target = null;
-        m.load && (game.metal += m.cargo);
-        m.load = false;
-        m.cool = m.idx * 0.24;
-      }
-      return true;
-    }
+  // Assign combat positions independently of the original resident IDs.
+  function refreshFormation() {
+    let slot = 0;
+    for (const member of game.crew)
+      member.slot = member.job === 1 ? slot++ : null;
+  }
+  function assign(from, to) {
+    if (!game.jobs[from] || game.jobs[to] === undefined || from === to)
+      return false;
+    const member = game.crew.findLast((m) => m.job === from);
+    if (!member) return false;
+    game.jobs[from]--;
+    game.jobs[to]++;
+    member.job = to;
+    refreshFormation();
+    member.target = null;
+    if (member.load) game.metal += member.cargo;
+    member.load = false;
+    member.cool = 0.08;
+    return true;
   }
   const maxHP = () =>
     100 + (game.level - 1) * 18 + (game.cleared.includes(3) ? 40 : 0);
@@ -432,6 +509,48 @@ function createGame(saved, onEvent = () => {}) {
     for (let l of piles) l.remaining = 0;
     for (let l of game.loot) piles[l.pile].remaining++;
     for (let l of game.crew) l.target = null;
+    refreshFormation();
+    if (!f.version) {
+      // Preserve partial deposits, resident jobs and completed missions from v0.2.
+      for (const pile of piles) {
+        pile.type = pile.id % 5;
+        pile.count = 11;
+        pile.s = [0.84, 1, 1.14][pile.id % 3];
+        pile.r = 1.48 * pile.s;
+      }
+      game.nextEncounter = game.time + 19;
+      game.xp = game.collected + game.kills * 7;
+      const walls = game.buildings.filter((b) => b.kind === "wall");
+      game.buildings = game.buildings.filter((b) => b.kind !== "wall");
+      for (const wall of walls) {
+        const circle = { ...wall, r: fenceRadius(wall.level) };
+        const atHome = home() && { ...circle, x: home().x, z: home().z };
+        if (atHome && canEnclose(atHome, game.buildings))
+          game.buildings.push(atHome);
+        else if (canEnclose(circle, game.buildings))
+          game.buildings.push(circle);
+        else {
+          game.metal += plans.wall.cost[0];
+          for (let level = 1; level < wall.level; level++) {
+            const [metal, cores] = upgradeCost({ ...wall, level });
+            game.metal += metal;
+            game.cores += cores;
+          }
+        }
+      }
+    }
+    // Never grow the new groves through an existing settlement.
+    for (let index = decor.length - 1; index >= 0; index--) {
+      const item = decor[index];
+      if (
+        game.buildings.some(
+          (b) => b.kind !== "wall" && distance(item, b) < b.r + item.r,
+        )
+      ) {
+        decor.splice(index, 1);
+        if (item.r) solids.splice(solids.indexOf(item), 1);
+      }
+    }
   } else {
     const f = rng(441);
     for (let l of zones.slice(1)) {
@@ -463,7 +582,7 @@ function createGame(saved, onEvent = () => {}) {
       return false;
     game.waypoint = null;
     const M = game.won + 1,
-      A = l ? 6 : m ? 14 : 5 + M * 2;
+      A = l ? 8 : m ? 20 : 8 + M * 3;
     return (
       (game.raid = {
         wave: M,
@@ -498,7 +617,7 @@ function createGame(saved, onEvent = () => {}) {
         l.left && l.next < 0)
       ) {
         let m = 2.399 * l.left + game.time * 0.03,
-          M = l.first ? 10 : 13,
+          M = l.first ? 11.5 : 14,
           A = offset(home(), M, m);
         if (
           (blocked(A, 0.6) && (A = free(home(), 0.6, M)),
@@ -539,37 +658,32 @@ function createGame(saved, onEvent = () => {}) {
     game.loot.splice(l, 1);
     const m = game.piles[f.pile];
     return (
-      (m.remaining = (m.remaining ?? 11) - 1),
+      (m.remaining = (m.remaining ?? m.count) - 1),
       m.remaining ||
         ((m.empty = game.time + 64), reward(m, 8), emit("clean", m)),
       true
     );
   }
-  function collect(f, l = 1, m = true) {
-    if (!take(f)) return;
-    let M =
-      (f.kind === "peel"
-        ? 1
-        : f.kind === "tin"
-          ? 2
-          : f.kind === "rim"
-            ? 4
-            : 3) * l;
-    game.metal += M;
-    f.kind === "cell" && (game.cores += l);
-    m &&
-      (game.collected++,
-      game.streak++,
-      (game.chain = 0.85),
-      game.ammo.push(f.kind),
-      game.ammo.length > 24 && game.ammo.shift(),
-      emit("collect", player, {
-        x: M,
-        core: f.kind === "cell" ? l : 0,
-        chain: game.streak,
-      }));
+  function collect(item, multiplier = 1, manual = true) {
+    if (!take(item)) return;
+    if (!manual) {
+      game.metal += materials[item.kind][2] * multiplier;
+      if (item.kind === "cell") game.cores += multiplier;
+      return;
+    }
+    game.bag.push(item.kind);
+    game.collected++;
+    game.xp++;
+    game.chain = 0.85;
+    emit("collect", player, { x: 1, chain: ++game.streak });
+    if (game.bag.length === capacity(game)) emit("full");
+  }
+  function hasSpace() {
+    // Reserve a slot at the start of each pull, including delayed burst pickups.
+    return game.bag.length + game.pulls.length < capacity(game);
   }
   function pull(f, l = 0, m = false) {
+    if (!hasSpace()) return;
     f.pull = {
       t: -l,
       duration: m ? 0.48 : game.gear.saw ? 0.38 : 0.522,
@@ -605,7 +719,7 @@ function createGame(saved, onEvent = () => {}) {
       ((game.chain -= f),
       game.chain <= 0 && (game.streak = 0),
       (game.suction = (game.suction || 0) - f),
-      game.moved && game.suction <= 0)
+      game.moved && hasSpace() && game.suction <= 0)
     ) {
       const l = reach(),
         m = nearest(
@@ -618,7 +732,7 @@ function createGame(saved, onEvent = () => {}) {
         const M = nearest(
           player,
           game.loot,
-          l + 1.46,
+          l + m.r,
           (A) => A.pile === m.id && !A.pull,
         );
         M && (pull(M), (game.suction = game.gear.saw ? 0.055 : 0.087));
@@ -659,7 +773,7 @@ function createGame(saved, onEvent = () => {}) {
       true
     );
   }
-  function fire(f, l, m, M = false, A = 0) {
+  function fire(f, l, m, M = false, A = 0, weapon = null) {
     let P = bearing(f, l) + A,
       T = M ? "laser" : "bolt",
       ye = M ? 6.4 : 19;
@@ -667,20 +781,21 @@ function createGame(saved, onEvent = () => {}) {
     let ue = offset(f, f.boss ? 1.17 : 0.79, P);
     f === player && (ue = offset(ue, 0.469, P + Math.PI / 2));
     M || (P = bearing(ue, l) + A);
-    const pe = f === player && !A && game.ammo.pop();
-    f === player && game.cleared.includes(6) && (m = Math.round(m * 1.5));
+    const pe = f === player && weapon === "gun" && !A && game.ammo.pop();
+
     pe && (m += pe === "rim" ? 10 : pe === "tin" ? 6 : 3);
     game.shots.push({
       ...ue,
       kind: pe || T,
       junk: pe,
+      weapon,
       s: pe ? 0.82 : 1,
       rot: P,
       side: A,
       vx: ye * Math.sin(P),
       vz: ye * Math.cos(P),
       life: M ? 2.17 : 0.75,
-      y: Ke,
+      y: f === player && game.driving ? 1.78 : Ke,
       damage: m,
       bad: M,
       target: M ? null : l,
@@ -690,7 +805,14 @@ function createGame(saved, onEvent = () => {}) {
   function hit(f, l, m, M = 0.263) {
     if ((damage(f, l), !f.boss && m)) {
       let A = offset(f, M, bearing(m, f));
-      blocked(A, 0.38) || Object.assign(f, A);
+      // Knockback must not push enemies through a working fence.
+      const crosses = game.buildings.some(
+        (w) =>
+          w.kind === "wall" &&
+          w.armor > 0 &&
+          (distance(f, w) - w.r) * (distance(A, w) - w.r) < 0,
+      );
+      if (!crosses && !blocked(A, 0.38)) Object.assign(f, A);
     }
     emit("hit", f, l);
   }
@@ -730,16 +852,13 @@ function createGame(saved, onEvent = () => {}) {
         };
         Object.assign(l, offset(l, 6.4 * f, l.rot));
         l.rot += transport(m, l);
-        nearest(
-          l,
-          game.buildings,
-          1.51,
-          (M) =>
-            M.kind === "wall" &&
-            M.armor > 0 &&
-            distance(M, l) < 1.16 + M.level * 0.077,
-        )
-          ? (emit("block", l), (l.life = 0))
+        const barrier = game.buildings.find(
+          (wall) => wall.armor > 0 && onFence(l, wall, 0.35),
+        );
+        barrier
+          ? ((barrier.armor = Math.max(0, barrier.armor - l.damage * 0.35)),
+            emit("block", l),
+            (l.life = 0))
           : distance(l, player) < 0.76
             ? (hurt(l.damage), (l.life = 0))
             : game.raid &&
@@ -827,12 +946,58 @@ function createGame(saved, onEvent = () => {}) {
         for (let T = 0; T < 8; T++) fire(f, player, 15, true, T * 0.7854);
     }
   }
+  function encounter() {
+    if (game.raid || game.inside || game.ending) return false;
+    const slots = 14 - game.enemies.filter((e) => e.roaming).length;
+    if (slots <= 0) return false;
+    const count = Math.min(
+      slots,
+      3 + Math.floor(Math.random() * 4) + Math.min(3, game.jobs[1]),
+    );
+    const angle = Math.random() * Math.PI * 2;
+    let spawned = 0;
+    for (let index = 0; index < count; index++) {
+      for (let attempt = 0; attempt < 18; attempt++) {
+        const p = offset(
+          player,
+          9.6 + Math.random() * 2.9,
+          angle + index * 1.39 + Math.random() * 0.81 + attempt,
+        );
+        if (
+          blocked(p, 0.65) ||
+          game.buildings.some(
+            (b) =>
+              b.kind === "wall" && b.armor > 0 && distance(p, b) < b.r + 0.75,
+          )
+        )
+          continue;
+        spawn(p);
+        const enemy = game.enemies.at(-1);
+        const rank =
+          Math.floor((game.level - 1) * 0.65) + Math.min(3, game.won);
+        enemy.roaming = true;
+        enemy.rank = rank;
+        enemy.kind = Math.random() < 0.64 ? "crab" : "bot";
+        enemy.s = 0.84 + Math.random() * 0.37;
+        enemy.max = enemy.hp = Math.ceil((24 + rank * 10) * enemy.s);
+        spawned++;
+        break;
+      }
+    }
+    if (spawned) {
+      game.moved = true;
+      emit("ambush", player, spawned);
+    }
+    game.nextEncounter = game.time + 22 + Math.random() * 19;
+    return spawned > 0;
+  }
   function updateEnemies(f) {
     game.combat = !!game.raid;
     for (let l of game.enemies) {
       if (l.hp <= 0) {
         emit(l.boss ? "crash" : "pop", l);
         game.kills++;
+        game.xp += l.boss ? 45 : 8;
         reward(l, l.boss ? 35 : l.wave ? 6 : 9);
         game.metal += l.boss ? 18 : 3;
         (l.boss || game.kills % 3 === 0) && (game.cores += l.boss ? 3 : 1);
@@ -844,30 +1009,36 @@ function createGame(saved, onEvent = () => {}) {
           emit("cleared", l, l.zone));
         continue;
       }
-      if (!l.wave && distance(l, player) > 13) {
+      if (!l.wave && !l.roaming && distance(l, player) > 13) {
         const T = zones[l.zone];
         distance(l, T) > 12 && moveToward(l, T, f * 2.1);
         continue;
       }
       game.combat = true;
       bossSkill(l, f);
-      const m = nearest(
-        l,
-        game.buildings,
-        1.86,
-        (T) => T.kind === "wall" && T.armor > 0,
-      );
-      let M = m || (l.wave && distance(player, l) > 5.4 ? home() : player);
+      let M = l.wave && distance(player, l) > 5.4 ? home() : player;
       l.hit = Math.max(0, (l.hit || 0) - f);
-      let A = distance(M, l),
+      const A = distance(M, l),
         P = bearing(l, M);
-      if (((l.rot = P), m)) {
-        Object.assign(l, offset(m, 1.806, bearing(m, l)));
+      l.rot = P;
+      const fence = game.buildings.find(
+        (wall) =>
+          wall.armor > 0 &&
+          onFence(l, wall, 0.73) &&
+          (distance(M, wall) - wall.r) * (distance(l, wall) - wall.r) <= 0,
+      );
+      if (fence) {
+        const side = distance(l, fence) > fence.r ? 1 : -1;
+        Object.assign(
+          l,
+          offset(fence, fence.r + side * 0.65, bearing(fence, l)),
+        );
         l.cool -= f;
-        l.cool <= 0 &&
-          ((m.armor = Math.max(0, m.armor - 13 / m.level)),
-          emit("block", m),
-          (l.cool = 0.891));
+        if (l.cool <= 0) {
+          fence.armor = Math.max(0, fence.armor - 12 / fence.level);
+          emit("block", l);
+          l.cool = 0.89;
+        }
         continue;
       }
       if (l.kind === "crab")
@@ -900,6 +1071,7 @@ function createGame(saved, onEvent = () => {}) {
       }
       l.kind !== "crab" && A < 1.24 && M === player && hurt(12);
       !l.wave &&
+        !l.roaming &&
         distance(l, zones[l.zone]) > 17 &&
         moveToward(l, zones[l.zone], 2.99 * f);
       for (let T of game.enemies)
@@ -908,7 +1080,9 @@ function createGame(saved, onEvent = () => {}) {
           distance(T, l) < (l.boss || T.boss ? 2.26 : 1.24) &&
           Object.assign(l, offset(l, f * 1.67, bearing(T, l)));
     }
-    game.enemies = game.enemies.filter((l) => l.hp > 0);
+    game.enemies = game.enemies.filter(
+      (l) => l.hp > 0 && (!l.roaming || distance(l, player) < 26),
+    );
   }
   function updateColony(f) {
     for (let l of game.buildings)
@@ -919,7 +1093,8 @@ function createGame(saved, onEvent = () => {}) {
         !(l.cool > 0))
       ) {
         if (l.kind === "wall") {
-          game.combat || (l.armor = Math.min(75, l.armor + f * 16));
+          game.combat ||
+            (l.armor = Math.min(fenceArmor(l.level), l.armor + f * 16));
           continue;
         }
         if (l.kind === "forge" || l.kind === "mint")
@@ -953,25 +1128,17 @@ function createGame(saved, onEvent = () => {}) {
         } else l.cool = 1;
       }
     for (let l of game.crew) {
-      let m = nearest(l, game.buildings, 1 / 0, (A) => A.kind === "hut");
-      if (!m) continue;
+      const m =
+        l.job === 1
+          ? null
+          : nearest(l, game.buildings, Infinity, (b) => b.kind === "hut");
+      if (!m && l.job !== 1) continue;
       l.cool -= f;
       let M;
       if (l.job === 1) {
         if (game.inside) continue;
-        const A = l.idx - game.jobs[0];
-        M = offset(
-          player,
-          2 + A * 0.101,
-          (Math.PI * 2 * A) / game.jobs[1] + game.time * 0.43,
-        );
-        const P = nearest(l, game.enemies, 6.8);
-        P &&
-          l.cool <= 0 &&
-          (fire(l, P, 6 + game.level * 2),
-          (l.cool = 1.033 + Math.max(0, game.jobs[1] - 3) * 0.117));
-        distance(l, player) > 13 &&
-          Object.assign(l, offset(player, 4.2, l.idx * 2.39));
+        escort(l, f);
+        continue;
       } else
         l.job === 2
           ? ((M = offset(
@@ -1017,8 +1184,7 @@ function createGame(saved, onEvent = () => {}) {
               )));
       l.walk = distance(l, M) > 0.258;
       l.walk
-        ? ((l.rot = bearing(l, M)),
-          moveToward(l, M, f * (l.job === 1 ? 7.46 : 2.99)))
+        ? ((l.rot = bearing(l, M)), moveToward(l, M, f * 2.99))
         : (l.rot = 0);
     }
   }
@@ -1027,12 +1193,13 @@ function createGame(saved, onEvent = () => {}) {
       f.empty &&
         f.empty < game.time &&
         distance(f, player) > 6 &&
-        !blocked(f, 1.46) &&
+        !blocked(f, f.r) &&
+        !game.buildings.some((b) => onFence(f, b, f.r)) &&
         (!game.vehicle || distance(f, game.vehicle) > 3) &&
         (game.loot.push(...scatterLoot(f, game.seed++, game.spawnId + 1)),
-        (game.spawnId += 11),
+        (game.spawnId += f.count),
         delete f.empty,
-        (f.remaining = 11),
+        (f.remaining = f.count),
         emit("rain", f));
   }
   function movePlayer(f, l, m) {
@@ -1046,8 +1213,8 @@ function createGame(saved, onEvent = () => {}) {
           x: game.dest.x,
           z: game.dest.z,
         },
-        [...solids, ...game.buildings],
-        game.driving ? 0.88 : 0.415,
+        [...solids, ...game.buildings.filter((b) => b.kind !== "wall")],
+        game.driving ? game.vehicle.r + 0.04 : 0.415,
       ));
       for (; ue.length && distance(player, ue[0]) < 0.28;) ue.shift();
       if (!ue.length || game.dest.stuck > 0.26) game.dest = null;
@@ -1075,8 +1242,14 @@ function createGame(saved, onEvent = () => {}) {
     let M = Math.hypot(l, m);
     M > 0.05 && (player.rot = Math.atan2(l, m) + player.heading);
     const A =
-        ((game.driving ? 11.96 : 5.28 + game.level * 0.185) *
-          (1 - player.water * (game.driving ? 0.19 : 0.367)) *
+        ((game.driving
+          ? vehicleTypes[game.vehicle.kind].speed
+          : 5.28 + game.level * 0.185) *
+          (1 -
+            player.water *
+              (game.driving
+                ? vehicleTypes[game.vehicle.kind].penalty
+                : 0.367)) *
           (game.cleared.includes(1) ? 1.2 : 1)) /
         Math.max(1, M),
       P = 1 - Math.exp(-f * (M ? 21 : 31));
@@ -1092,7 +1265,8 @@ function createGame(saved, onEvent = () => {}) {
     );
     for (const ue of [solids, game.buildings])
       for (const pe of ue) {
-        const ke = pe.r + (game.driving ? 0.82 : 0.369);
+        if (pe.kind === "wall") continue;
+        const ke = pe.r + (game.driving ? game.vehicle.r : 0.369);
         Math.abs(player.z - pe.z) < ke &&
           distance(pe, player) < ke &&
           Object.assign(player, offset(pe, ke, bearing(pe, player)));
@@ -1144,6 +1318,9 @@ function createGame(saved, onEvent = () => {}) {
       return;
     }
     movePlayer(f, l, m);
+    if (game.moved && !game.raid && game.time >= game.nextEncounter) {
+      if (!encounter()) game.nextEncounter = game.time + 6;
+    }
     const M = nearest(player, zones);
     if (
       (game.found.includes(M.id) || (game.found.push(M.id), emit("zone", M)),
@@ -1176,30 +1353,9 @@ function createGame(saved, onEvent = () => {}) {
         emit("eat", player));
       player.hp = Math.min(maxHP(), player.hp + f * T);
     }
-    if (
-      (vacuum(f),
-      updateRaid(f),
-      (game.aim = nearest(
-        player,
-        game.enemies,
-        7.3 + game.level * 0.188,
-        (P) => P.hp > 0,
-      )),
-      (game.reload = (game.reload || 0) - f),
-      game.aim && game.reload <= 0)
-    ) {
-      if ((fire(player, game.aim, 8 + game.level * 3), game.gear.scatter))
-        for (const P of [-1, 1])
-          fire(
-            player,
-            nearest(player, game.enemies, 7, (T) => T !== game.aim) || game.aim,
-            7 + game.level,
-            false,
-            0.395 * P,
-          );
-      player.recoil = 0.19;
-      game.reload = 0.455 - game.level * 0.026;
-    }
+    vacuum(f);
+    updateRaid(f);
+    playerAttack(f);
     updateShots(f);
     updateHazards(f);
     updateEnemies(f);
@@ -1229,6 +1385,16 @@ function createGame(saved, onEvent = () => {}) {
                   : null));
   }
   return Object.assign(game, {
+    ...inventory(game, pay, emit),
+    deploy,
+    encounter,
+    testSquad() {
+      if (!game.sandbox || game.crew.length) return false;
+      recruit(player, 3);
+      for (let j = 0; j < 3; j++) assign(0, 1);
+      game.moved = true;
+      return true;
+    },
     home: home,
     enter: enter,
     leave: leave,

@@ -1,3 +1,4 @@
+import { clearings } from "./world.js";
 import {
   MeshStandardMaterial,
   Vector3,
@@ -29,8 +30,8 @@ import {
   zones,
   lakes,
 } from "./planet.js";
-const columns = 432,
-  rows = 216,
+const columns = 576,
+  rows = 288,
   elevations = new Float32Array((columns + 1) * (rows + 1)),
   smooth = (e) => {
     const t = clamp(e, 0, 1);
@@ -72,16 +73,30 @@ function elevation(e, t) {
       );
   let v =
     0.035 + 0.087 * c + a * (0.85 + 0.78 * c + d + u * u * (0.31 + 0.73 * i));
-  return (
-    n > 20 &&
-      ((v +=
-        1.03 * Math.exp(-((s - 9) ** 2 / 21 + (r + 9) ** 2 / 19)) +
-        0.69 * Math.exp(-((s + 9) ** 2 / 15 + (r + 8) ** 2 / 15))),
-      (v -= 0.31 * Math.exp(-((s + 4.1) ** 2 / 6 + (r + 6.3) ** 2 / 6)))),
+  // Stepped ridges rise beyond the grassland, with a pass following the trail.
+  if (n > 18) {
+    const rim = -r + Math.sin(s * 0.48) * 1.02 + Math.cos(s * 0.85) * 0.36;
+    const pass = smooth(Math.abs(s + 1.35) / 6);
+    v +=
+      (1.03 * smooth((rim - 9.9) / 1.64) + 1.5 * smooth((rim - 13.9) / 1.35)) *
+      pass;
+  }
+  const shore =
     -0.31 +
-      0.33 * smooth((o + 0.18) / 1.11) +
-      (v - 0.02) * smooth((o - 0.39) / 5.79)
-  );
+    0.33 * smooth((o + 0.18) / 1.11) +
+    (v - 0.02) * smooth((o - 0.39) / 5.79);
+  // Grade the building sites after shore erosion. Keep water and beach at lake level.
+  let grade = 0,
+    height = 0;
+  for (const flat of clearings) {
+    if (Math.abs(flat.z - t) > flat.r + 3) continue;
+    const weight = 1 - smooth((distance({ x: e, z: t }, flat) - flat.r) / 3);
+    if (weight > grade) {
+      grade = weight;
+      height = flat.height;
+    }
+  }
+  return shore + (height - shore) * grade * smooth((o - 0.13) / 1.75);
 }
 for (let e = 0; e <= rows; e++)
   for (let t = 0; t <= columns; t++)
@@ -366,7 +381,7 @@ function paintTerrain() {
           0.47 * Math.sin(E * 0.85) +
           0.114 * Math.sin(3.5 * E + S) +
           0.037 * ee;
-      let D = Math.max(0, 1 - Math.hypot(E + 3, S + 6) * 0.225),
+      let D = Math.max(0, 1 - Math.hypot(E + 8, S + 9) * 0.225),
         F = 0;
       if (H > 13)
         for (let ne of u) {
@@ -378,10 +393,10 @@ function paintTerrain() {
           }
         }
       if ((H < 0 && (D = 0), H > 18 && E < 1 && S < 0)) {
-        const ne = Math.abs(S + 6.8 + 0.7 * (E + 4)),
+        const ne = Math.abs(S + 9.1 + 0.7 * (E + 8)),
           Me =
             clamp(1.06 - (ne + 0.07 * Z) * 0.406, 0, 1) *
-            clamp(1 - Math.abs(E + 5.74) * 0.235, 0, 1);
+            clamp(1 - Math.abs(E + 8.74) * 0.235, 0, 1);
         D = Math.max(Me * 0.95, D);
         ee -= Me * 112;
       }
@@ -394,6 +409,21 @@ function paintTerrain() {
       O = (O / U) * (1 - D) + 217 * D;
       Q = (Q / U) * (1 - D) + 168 * D;
       oe = (oe / U) * (1 - D) + 109 * D;
+      // Elevation bands expose warm stone on terrace faces.
+      if (H > 18 && S < -8) {
+        const rim = -S + Math.sin(E * 0.48) * 1.02 + Math.cos(E * 0.85) * 0.36;
+        const face =
+          clamp(
+            1.45 -
+              Math.min(Math.abs(rim - 10.92), Math.abs(rim - 14.64)) * 1.53,
+            0,
+            1,
+          ) * smooth(Math.abs(E + 1.35) / 6);
+        O += (163 - O) * face;
+        Q += (108 - Q) * face;
+        oe += (73 - oe) * face;
+        ee += face * (Math.sin(rim * 12) * 7 + Z * 4);
+      }
       const fe = clamp(
         Math.max(
           (Math.abs(y) - 41) / 7.41,

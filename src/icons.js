@@ -5,7 +5,19 @@ const icons = {
     food: '<path fill="#fff0d8" d="M18 37l-7 7C1 41-2 53 8 54c1 10 13 7 11-2l10-8z"/><ellipse transform="rotate(-41 36 28)" cx="36" cy="28" rx="26" ry="19" fill="#df492e"/><ellipse transform="rotate(-41 42 22)" cx="42" cy="22" rx="19" ry="15" fill="#ff9961"/><circle cx="43" cy="21" r="7" fill="#fff3ce"/>',
     coins:
       '<circle cx="32" cy="34" r="27" fill="#cc6c25"/><circle cx="32" cy="29" r="26" fill="#ffcc39"/><circle cx="32" cy="29" r="19" stroke="#e28328" fill="#ffae22"/><path fill="#fff4a1" stroke="none" d="m32 12 6 11 12 3-9 9 1 11-10-5-10 5 1-11-9-9 12-3z"/><path fill="none" stroke="#fff9cd" d="M10 23q6-15 22-16"/>',
-    hero: '<path fill="#df4b22" d="M4 61q1-15 19-15h18q18 1 19 15z"/><path fill="#ffbe84" d="M13 31Q4 26 7 38l7 4q4 12 18 12t18-12q9-1 7-10l-6-3V11H14z"/><path fill="#7a3829" d="M11 33Q5 26 8 21L4 16l9-2Q11 3 24 6 34-3 43 6 63 6 52 34l-7-9-5 3-4-5-11 5-2-3-10 9z"/><path stroke="#bf6742" d="M16 13q4-6 11-5m5 0q6-5 11 0"/><g fill="#ffad34"><circle cx="20" cy="20" r="11"/><circle cx="44" cy="20" r="11"/></g><g fill="#157991"><circle cx="20" cy="20" r="7"/><circle cx="44" cy="20" r="7"/></g><path stroke="#a5f9ff" d="m16 21 4-4m20 4 4-4"/><path d="M22 35v4m20-4v4M28 45q4 3 8 0" fill="none"/><path stroke="#fff1a3" d="m13 54 12 5m26-5-12 5"/>',
+    bag: '<path fill="none" stroke-width="6" d="M22 15Q21-3 33 5q11-5 10 12"/><rect fill="#cf5b2b" x="4" y="28" width="56" height="27" rx="6"/><rect fill="#f09238" x="10" y="12" width="44" height="48" rx="11"/><path fill="#ffc554" d="M10 26q-2-18 11-16h22q13-1 11 16l-22 7Z"/><rect fill="#7e4133" x="17" y="37" width="30" height="16" rx="4"/><rect fill="#fff0ae" x="26" y="25" width="12" height="12" rx="2"/><path stroke="#ffdb7a" d="M24 43h16"/>',
+    garage:
+      '<g fill="#3d354f"><circle cx="15" cy="44" r="12"/><circle cx="50" cy="44" r="12"/></g><g fill="#dbedff"><circle cx="15" cy="44" r="6"/><circle cx="50" cy="44" r="6"/></g><path stroke-width="6" stroke="#ffbd42" d="M49 44 39 16l-8-3M15 44l14-16"/><path fill="#fa7740" d="m5 21 22 5q7-12 17-3L34 45H23z"/><path stroke="#ffe891" d="m13 24 8 2m9 4 7-5"/><path fill="#acfdf9" d="m40 17 7-8 9 12-12 6z"/>',
+    armory:
+      '<path fill="#fff9d3" d="m7 4 11 3 31 32-10 9L7 15Z"/><path fill="#84e9ef" d="M56 4 41 8 12 41l10 9 33-32Z"/><path fill="#ffb32e" d="m7 36 5-6 20 21-5 5-6-5-9 10-8-8 10-9zm25 14 19-19 6 6-7 7 10 9-7 7-10-9-6 5Z"/>',
+    blade:
+      '<path fill="#66fce3" d="m18 41 19-28L59 3l-8 22-26 23z"/><path fill="none" stroke="#fffbe4" d="m27 38 23-24"/><path fill="#ffaf35" d="m6 35 6-7 24 23-8 6-6-7-12 11-7-7 11-12z"/>',
+    maul: '<g transform="rotate(37 32 32)"><rect x="26" y="21" width="12" height="42" rx="3" fill="#a65436"/><path fill="#b3c6d8" d="M7 8h49v22H7z"/><path fill="#ff693a" d="M5 4h10v30H5zm44 0h10v30H49Z"/><path fill="#ffd247" d="m32 10 9 9-9 9-9-9z"/></g>',
+    gun: '<g transform="rotate(-32 32 32)"><path fill="#775050" d="M12 29h13l-2 19-16-2Z"/><rect fill="#f39233" x="8" y="13" width="36" height="23" rx="6"/><path fill="#ffdd70" d="M10 14h25v9H10z"/><rect fill="#7a879e" x="38" y="15" width="17" height="19" rx="3"/><rect fill="#60fff4" x="51" y="11" width="8" height="27" rx="3"/><circle cx="25" cy="26" fill="#73e9ff" r="4"/></g>',
+    buckshot:
+      '<g transform="rotate(-34 32 32)"><path fill="#9c5136" d="M6 28h15l-2 17H2z"/><path fill="#cad4e3" d="M14 12h41v18H14z"/><path fill="#fa6241" d="M10 19h38v9H10z"/><path fill="#ffbd42" d="M6 23h22v11H6zm46-14h7v24h-7z"/></g>',
+    arc: '<g transform="rotate(-37 32 32)"><path fill="#424266" d="M7 25h15l-2 19H5z"/><rect fill="#31beba" x="8" y="11" width="39" height="21" rx="5"/><path stroke-width="5" stroke="#c7fff7" d="M24 11v22m8-22v22m8-22v22"/><circle fill="#7afffc" cx="51" cy="21" r="8"/></g>',
+    rail: '<g transform="rotate(-38 32 32)"><path fill="#4e4270" d="m3 18 55-5-1 13-34 2-4 15-8-2V29l-9 7z"/><rect x="9" y="13" width="22" height="18" rx="4" fill="#9958ea"/><path stroke="#ffe0ff" stroke-width="4" d="m20 21 38-2"/><rect x="17" y="5" width="17" height="7" rx="3" fill="#d5b5ff"/></g>',
     hammer:
       '<g transform="rotate(40 32 32)"><rect x="25" y="20" width="14" height="42" rx="4" fill="#b35a30"/><path stroke="#ffbb55" d="M30 29v16"/><path stroke="#6f302d" d="M26 46l11-3m-11 10l11-4"/><path fill="#8197b8" d="M7 9h35l9 4 8 12-15-4-5 6H7z"/><rect x="5" y="6" width="12" height="24" rx="3" fill="#d5eff4"/><path stroke="#fff6da" d="M21 13h18l9 3M9 11v10"/><rect x="25" y="6" width="14" height="23" rx="2" fill="#ffb52e"/><circle cx="32" cy="17" r="3" fill="#ffef9a"/></g>',
     pulse:
@@ -27,7 +39,9 @@ const icons = {
       '<path fill="#fff5d6" d="M18 38V9a6 6 0 0112 0v16q6-5 10 0 9-1 10 4 9-1 9 8l-4 20H26L8 39q-6-14 10-1z"/>',
   },
   icon = (e) =>
-    '<svg aria-hidden="true" viewBox="0 0 64 64" stroke="#262039" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">' +
-    icons[e] +
-    "</svg>";
+    e === "hero"
+      ? '<img class="portrait-art" src="./icon.svg" alt="">'
+      : '<svg aria-hidden="true" viewBox="0 0 64 64" stroke="#262039" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">' +
+        icons[e] +
+        "</svg>";
 export { icon };

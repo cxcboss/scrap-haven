@@ -35,12 +35,12 @@ const plans = {
       tip: "Grow snacks for field healing.",
     },
     wall: {
-      r: 1.155,
+      r: 5.8,
       cost: [3, 0],
-      name: "合金围栏",
-      en: "Fence",
-      desc: "拦截炮弹，抵挡兽群，战后自修",
-      tip: "Stops shots and beasts. Self-repairs.",
+      name: "环形围栏",
+      en: "Ring fence",
+      desc: "整圈放置，友方可穿行，升级扩大半径",
+      tip: "Allies pass through. Upgrade to expand.",
     },
     relay: {
       r: 0.97,
@@ -75,14 +75,6 @@ const plans = {
       tip: "Needs a radio and two engines",
     },
   },
-  levelCosts = [
-    [0, 0],
-    [18, 1],
-    [32, 2],
-    [46, 3],
-    [65, 4],
-    [90, 6],
-  ],
   bonuses = [
     null,
     ["移动速度 +20%", "Run speed +20%"],
@@ -90,7 +82,7 @@ const plans = {
     ["最大生命 +40", "Max HP +40"],
     ["炮塔射速 +35%", "Tower rate +35%"],
     ["涡旋冷却 −1 秒", "Burst cooldown −1s"],
-    ["炮弹伤害 +50%", "Cannon damage +50%"],
+    ["武器伤害 +50%", "Weapon damage +50%"],
   ],
   crewLimit = 21,
   roles = [
@@ -115,7 +107,6 @@ function upgradeCost(e) {
 }
 export {
   plans,
-  levelCosts,
   bonuses,
   crewLimit,
   roles,
@@ -124,3 +115,16 @@ export {
   damage,
   upgradeCost,
 };
+
+export const fenceRadius = (level) => [0, 5.8, 7.7, 9.6][level];
+export const fenceArmor = (level) => 75 + (level - 1) * 55;
+export const onFence = (p, wall, margin) =>
+  wall.kind === "wall" && Math.abs(distance(wall, p) - wall.r) < margin;
+export function canEnclose(site, buildings) {
+  return buildings.every((other) => {
+    if (other === site.moving) return true;
+    const d = distance(site, other);
+    if (other.kind === "wall") return d > site.r + other.r + 0.3;
+    return Math.abs(d - site.r) > other.r + 0.22;
+  });
+}

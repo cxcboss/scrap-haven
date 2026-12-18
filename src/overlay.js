@@ -7,6 +7,7 @@ import {
   offset,
   rng,
 } from "./planet.js";
+import { clearings } from "./world.js";
 const t0 = rng(413),
   ai = Array.from(
     {
@@ -58,9 +59,14 @@ function drawWeather(e, t, s, n) {
   }
   e.globalAlpha = 1;
   for (let a of s.piles) {
-    if (a.empty || Math.abs(a.z - t.focus.z) > 17 || distance(t.focus, a) > 17)
+    if (
+      a.empty ||
+      ![2, 4].includes(a.type) ||
+      Math.abs(a.z - t.focus.z) > 17 ||
+      distance(t.focus, a) > 17
+    )
       continue;
-    const i = t.screen(a.x, a.z, 1.21);
+    const i = t.screen(a.x, a.z, 1.39 * a.s);
     if (!i.visible || i.x < 0 || i.x > t.w) continue;
     e.save();
     e.translate(i.x, i.y);
@@ -269,6 +275,35 @@ function drawAtlas(e, t, s, n, r) {
       a.fillRect(H - 5, U - 3, 3, 5),
       a.fillRect(H + 2, U - 3, 3, 5));
   }
+  // Project the actual ground boundaries, including the narrowing at the horizon.
+  a.save();
+  a.setLineDash([7, 4]);
+  for (const site of clearings) {
+    a.beginPath();
+    let drawing = false;
+    for (let step = 0; step <= 64; step++) {
+      const point = offset(site, site.r, (Math.PI * step) / 32);
+      const arc = distance(u, point) / planetRadius;
+      if (arc > Math.PI / 2) {
+        drawing = false;
+        continue;
+      }
+      const angle = bearing(u, point) - v,
+        radius = i * Math.sin(arc);
+      const x = Math.sin(angle) * radius,
+        y = Math.cos(angle) * radius;
+      if (drawing) a.lineTo(x, y);
+      else a.moveTo(x, y);
+      drawing = true;
+    }
+    a.lineWidth = 4.4;
+    a.strokeStyle = "#432d36aa";
+    a.stroke();
+    a.lineWidth = 2.65;
+    a.strokeStyle = "#fff48b";
+    a.stroke();
+  }
+  a.restore();
   for (const y of s.piles) y.empty || g(y, "#bbdd70", 3);
   for (const y of s.enemies) y.boss || g(y, "#ed5048", 4);
   for (const y of s.enemies) y.boss && g(y, "#db4037", 11);

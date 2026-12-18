@@ -1,4 +1,13 @@
 import {
+  capacity,
+  baseCapacity,
+  packValue,
+  vehicleTypes,
+  weapons,
+} from "./equipment.js";
+import { loadoutPanels } from "./loadout.js";
+import { Impacts } from "./impact.js";
+import {
   clamp,
   distance,
   bearing,
@@ -17,13 +26,17 @@ import { Sound } from "./sound.js";
 import { icon } from "./icons.js";
 import {
   plans,
-  levelCosts,
+  fenceArmor,
+  fenceRadius,
+  canEnclose,
+  onFence,
   bonuses,
   crewLimit,
   roles,
   upgradeCost,
 } from "./buildings.js";
 import { createGame } from "./game.js";
+const impacts = new Impacts();
 const byId = (e) => document.getElementById(e),
   canvas = byId("world"),
   interfaceRoot = byId("ui"),
@@ -76,7 +89,7 @@ let game,
   ui,
   dirty = true;
 try {
-  game = createGame(readStore("v2"), feedback);
+  game = createGame(readStore("v3") ?? readStore("v2"), feedback);
 } catch {
   game = createGame(null, feedback);
 }
@@ -93,7 +106,7 @@ try {
     e
   );
 }
-const save = () => writeStore("v2", game.snapshot()),
+const save = () => writeStore("v3", game.snapshot()),
   movie = new Cinematic(view, sound, tr, () => {
     game.storySeen = true;
     game.ending = false;
@@ -125,12 +138,24 @@ function resize() {
     0,
   );
 }
+const {
+  showGear: weaponPanel,
+  showGarage,
+  showBag,
+  teamCards,
+  testButtons,
+} = loadoutPanels(game, { panel, tr, label, thumbnail, action, price, stash });
+let targetTeam = -1;
+function showGear(team = -1) {
+  targetTeam = team;
+  weaponPanel(team);
+}
 function renderHUD() {
   document.documentElement.lang = tr("zh-CN", "en");
   interfaceRoot.innerHTML = `<div id="damage"></div><div id="status">
  <button id="profile" aria-label="${tr("装备", "Gear")}" data-act="gear"><div id="portrait" class="round sea">${icon("hero")}<span id="lvl"></span></div><div id="vital" class="slab"><div class="hp"><i></i><span></span></div></div>${keycap("E")}</button>
  <div id="counts">${counter("metal", 0)}${counter("core", 0)}${counter("coins", 0)}${counter("food", 0)}</div>
- <div id="space"></div>${roundButton("map", "M", "map", "lime", tr("地图", "Map"))}${roundButton("pause", "Esc", "pause", "", tr("暂停", "Pause"))}</div>
+ <button id="test-flag" class="slab" data-act="pause"></button><div id="space"></div>${roundButton("map", "M", "map", "lime", tr("地图", "Map"))}${roundButton("pause", "Esc", "pause", "", tr("暂停", "Pause"))}</div>
  <button id="mission" class="row" data-act="goal"></button>
  <div id="clock"><div><span id="suns"><i></i><i></i></span><b></b></div><span id="weather"></span></div>
  <div id="cabin" hidden></div><div id="hint"></div><div id="notice" hidden></div><div id="zone" hidden></div>
@@ -138,7 +163,12 @@ function renderHUD() {
  <div id="arrow">${icon("go")}<span></span></div>
  <div id="intro">${icon("finger")}<span></span></div><div id="stick" hidden><div></div></div>
  <div id="controls" class="desktop"><strong>WASD</strong> ${tr("移动　/　鼠标点地或拖动", "Move　/　Click or drag")}</div>
- <div id="left">${roundButton("workers", "C", "crew", "", tr("居民", "Crew"))}${roundButton("return", "H", "home", "", tr("回家", "Recall"))}</div>
+ <div id="left">
+ <button id="bag" class="round gold" data-act="bag" aria-label="${tr("背包", "Pack")}">${icon("bag")}<span id="load"></span>${keycap("I")}</button>
+ <button id="armory" class="round violet" data-act="gear" aria-label="${tr("武器", "Weapons")}">${icon(game.weapon)}<span></span>${keycap("E")}</button>
+ <button id="garage" class="round sea" data-act="garage" aria-label="${tr("车库", "Garage")}">${icon("garage")}<span>${tr("车库", "Garage")}</span>${keycap("V")}</button>
+ ${roundButton("workers", "C", "crew", "lime", tr("小队", "Squad"))}
+ ${roundButton("return", "H", "home", "", tr("回家", "Recall"))}</div>
  <div id="actions">${roundButton("build", "B", "hammer", "gold", tr("建造", "Build"))}${roundButton("blast", "Space", "pulse", "sea", tr("吸力爆发", "Vacuum burst"))}</div>
  <div id="plan" hidden></div>
  <div id="veil" hidden><section class="panel"><div id="title" class="action gold"></div>${roundButton("exit", "Esc", "close", "red", tr("关闭", "Close"))}<div id="panelBody"></div></section></div>`;
@@ -220,6 +250,34 @@ function feedback(e, t, s) {
         c: d,
       });
   switch (((dirty = true), e)) {
+    case "strike":
+      if (r) {
+        impacts.add(t, s);
+        if (weapons[s.id].type === 0) {
+          o(s.id === "blade" ? "snap" : "clank", s.ally ? -10 : -3);
+          if (s.id === "maul") {
+            a(0.22);
+            i(0xff9955, 14, 4);
+          }
+        }
+        if (weapons[s.id].type === 2) o("fire", s.ally ? -16 : -8);
+      }
+      break;
+    case "full":
+      notice(
+        tr("背包已满 · 打开背包拆解废品", "Pack full · Open pack to recycle"),
+        3,
+      );
+      break;
+    case "recycle":
+      sound.play("build", -4);
+      floatText(player, "+" + s.metal + tr(" 金属", " scrap"), "#ffdf8a");
+      if (s.cores) floatText(player, "◆ +" + s.cores, "#79ffed", 0.8);
+      break;
+    case "ambush":
+      banner(tr("遭遇敌群 × ", "Ambush × ") + s);
+      sound.play("alert", -10);
+      break;
     case "coin":
       if (r && !game.inside) {
         o("coin", -3);
@@ -243,6 +301,7 @@ function feedback(e, t, s) {
     case "in":
     case "out":
       byId("notice").hidden = byId("zone").hidden = true;
+      impacts.effects.length = 0;
       view.ready = false;
       sound.play("hatch");
       for (let u of [numbers, ripples, transfers, pickups]) u.length = 0;
@@ -275,7 +334,7 @@ function feedback(e, t, s) {
         x: player.x,
         z: player.z,
         u: 0,
-        id: s.core ? "core" : "metal",
+        id: "load",
         offset: Math.sin(s.chain * 2.4) * 49,
       });
       (s.chain === 5 || s.chain % 10 === 0) && (o("coin", -9), a(0.22));
@@ -290,7 +349,7 @@ function feedback(e, t, s) {
           (d.z = player.z))
         : (floatText(t, "+" + s.x, "#ffdd7a", 0.79),
           (numbers.at(-1).pickup = s.x));
-      s.core && floatText(t, "◆ +" + s.core, "#72fff7", 3.18);
+
       break;
     case "pull":
       o("vac", -9);
@@ -334,9 +393,7 @@ function feedback(e, t, s) {
     case "crew":
       o("creature");
       i(8711494, 42, 6);
-      notice(
-        tr("救出 7 位居民 · 已开始拾荒", "7 rescued · Crew now salvaging"),
-      );
+      notice(tr("救出 7 位居民 · 护卫已随行", "7 rescued · Escorts deployed"));
       break;
     case "siege":
       sound.play("alert", -2);
@@ -476,6 +533,7 @@ function drawOverlay(e) {
     return;
   }
   drawWeather(ctx, view, game, placement);
+  if (!placement) impacts.draw(ctx, view, game, e);
   const t = (a, i, c, d, u) => {
     ctx.fillStyle = "#211930";
     ctx.fillRect(a - c / 2 - 2, i - 2, c + 4, 8);
@@ -524,9 +582,10 @@ function drawOverlay(e) {
     }
   }
   for (const a of game.buildings)
-    if (a.kind === "wall" && a.armor < 75) {
-      const i = view.screen(a.x, a.z, 2.18);
-      i.visible && t(i.x, i.y, 42, a.armor / 75, "#ffbd4a");
+    if (a.kind === "wall" && a.armor < fenceArmor(a.level)) {
+      const edge = offset(a, a.r, bearing(a, player)),
+        i = view.screen(edge.x, edge.z, 1.58);
+      i.visible && t(i.x, i.y, 42, a.armor / fenceArmor(a.level), "#ffbd4a");
     }
   if (game.raid) {
     let a = game.home(),
@@ -681,18 +740,19 @@ function missionText() {
         e.total +
         "</b>"
     : {
+        recycle: tr("打开背包拆解废品", "Recycle your scrap"),
         pin: tr("取消标记", "Clear route"),
         collect:
           tr("清理垃圾堆", "Salvage") +
           " <b>" +
-          game.metal +
+          (game.metal + packValue(game.bag)) +
           " / " +
           t +
           "</b>",
         hut: tr("建一间太空小屋", "Build a haven"),
         crew: tr("走近掉下的冰箱", "Find the fridge"),
         tower: tr("建双管炮塔", "Build a turret"),
-        wall: tr("架设合金围栏", "Build a fence"),
+        wall: tr("架设环形围栏", "Build a ring fence"),
         start: tr("准备好，迎战兽群", "Start defense"),
         radio: tr("回家造通讯器", "Craft a radio"),
         boss:
@@ -705,6 +765,12 @@ function missionText() {
         free:
           tr("探索星球", "Explore") + " <b>" + game.cleared.length + " / 6</b>",
       }[objective(game)];
+}
+function inspectable() {
+  return (
+    game.buildings.find((b) => onFence(player, b, 1.45)) ||
+    nearest(player, game.buildings, 3.84, (b) => b.kind !== "wall")
+  );
 }
 function interaction() {
   if (game.inside) return ["work", tr("制造", "Craft")];
@@ -721,7 +787,7 @@ function interaction() {
     !game.raid
   )
     return ["enter", tr("进屋", "Enter")];
-  const s = nearest(player, game.buildings, 3.84);
+  const s = inspectable();
   return s ? ["inspect", label(plans[s.kind])] : [];
 }
 function refreshHUD() {
@@ -729,7 +795,21 @@ function refreshHUD() {
     t = objective(game);
   setText("metal", formatCount(game.metal));
   setText("core", formatCount(game.cores));
-  setText("coins", formatCount(game.coins));
+  setText("coins", game.sandbox ? "∞" : formatCount(game.coins));
+  setText("load", game.bag.length + "/" + capacity(game));
+  byId("bag").classList.toggle(
+    "hot",
+    game.bag.length >= capacity(game) || t === "recycle",
+  );
+  byId("test-flag").hidden = !game.sandbox;
+  setText("test-flag", tr("测试 · XP ∞", "Test · XP ∞"));
+  const armory = byId("armory");
+  if (armory.dataset.id !== game.weapon) {
+    armory.dataset.id = game.weapon;
+    armory.querySelector("svg").outerHTML = icon(game.weapon);
+    armory.title = label(weapons[game.weapon]);
+    armory.querySelector("span").textContent = tr(armory.title, "Gear");
+  }
   setText("food", game.food);
   byId("food").parentNode.hidden = !game.food;
   byId("clock").querySelector("b").textContent =
@@ -766,8 +846,8 @@ function refreshHUD() {
     "hot",
     ["hut", "tower", "wall", "shuttle"].includes(t),
   );
-  byId("workers").hidden = !game.crew.length;
-  byId("workers").querySelector("span").textContent = game.crew.length;
+  byId("workers").querySelector("span").textContent =
+    tr("小队", "Squad") + (game.jobs[1] ? " ×" + game.jobs[1] : "");
   byId("return").hidden = !game.home() || distance(player, game.home()) < 8;
   byId("workers").classList.toggle(
     "hot",
@@ -788,16 +868,18 @@ function refreshHUD() {
   let r = game.inside
     ? tr("休息时机器照常工作", "Machines run while you rest")
     : game.raid
-      ? tr("自动射击 · 强吸可震开敌人", "Auto-fire · Burst to repel")
-      : t === "boss"
-        ? tr("点任务追踪首领 · 可带护卫", "Track a boss · Bring escorts")
-        : t === "start"
-          ? tr("点上方任务开始防守", "Tap the quest to fight")
-          : t === "shuttle" && !game.enough(plans.shuttle.cost)
-            ? tr("还需收集材料 · 点任务查看", "Gather parts · Tap for costs")
-            : ["hut", "wall", "tower"].includes(t)
-              ? tr("点任务直接选址", "Tap the quest to place")
-              : "";
+      ? tr("自动攻击 · 强吸可震开敌人", "Auto-attack · Burst to repel")
+      : t === "recycle"
+        ? tr("拆成金属和能量芯，腾出背包空间", "Recycle for scrap and cores")
+        : t === "boss"
+          ? tr("点任务追踪首领 · 可带护卫", "Track a boss · Bring escorts")
+          : t === "start"
+            ? tr("点上方任务开始防守", "Tap the quest to fight")
+            : t === "shuttle" && !game.enough(plans.shuttle.cost)
+              ? tr("还需收集材料 · 点任务查看", "Gather parts · Tap for costs")
+              : ["hut", "wall", "tower"].includes(t)
+                ? tr("点任务直接选址", "Tap the quest to place")
+                : "";
   setText("hint", placement ? "" : r);
   const [o, a] = interaction(),
     i = [
@@ -806,7 +888,7 @@ function refreshHUD() {
       !!placement,
       !!game.inside,
       options.en,
-      !!game.gear.car,
+      game.vehicle?.kind,
       game.driving,
     ].join("/");
   i !== O0 &&
@@ -871,7 +953,7 @@ function closePanel() {
   dirty = true;
   pauseAudio();
 }
-function price(e) {
+function price(e, cost = true) {
   return (
     '<span class="price">' +
     e
@@ -879,7 +961,11 @@ function price(e) {
         t
           ? icon(["metal", "core", "coins"][s]) +
             '<span class="' +
-            ([game.metal, game.cores, game.coins][s] < t ? "lack" : "") +
+            (cost &&
+            [game.metal, game.cores, game.sandbox ? Infinity : game.coins][s] <
+              t
+              ? "lack"
+              : "") +
             '">' +
             t +
             "</span>"
@@ -892,7 +978,11 @@ function price(e) {
 function stash() {
   return (
     '<div class="row stash">' +
-    price([game.metal, game.cores, game.coins].map((e) => e || "0")) +
+    price(
+      [game.metal, game.cores, game.sandbox ? "∞" : game.coins].map(
+        (e) => e || "0",
+      ),
+    ) +
     "</div>"
   );
 }
@@ -900,15 +990,19 @@ function thumbnail(e) {
   return thumbnails[e] ?? (thumbnails[e] = view.icon(e));
 }
 function panel(e, t, s) {
+  const body = byId("panelBody");
+  const lastPosition =
+    modal === e && ["workers", "bag", "gear"].includes(e) ? body.scrollTop : 0;
   modal = e;
+  byId("veil").dataset.panel = e;
   stopInput();
   pauseAudio();
   numbers.length = 0;
   ctx.clearRect(0, 0, view.w, view.h);
   byId("title").textContent = t;
   byId("veil").hidden = false;
-  byId("panelBody").innerHTML = s;
-  byId("panelBody").scrollTop = 0;
+  body.innerHTML = s;
+  body.scrollTop = lastPosition;
   byId("notice").hidden = true;
   dirty = true;
 }
@@ -974,9 +1068,9 @@ function craft(e) {
     closePanel();
     save();
     banner(label(recipes[e]) + tr(" · 完成", " · Ready"));
-    e === "car" &&
+    vehicleTypes[recipes[e].kind] &&
       notice(
-        tr("车停在屋外，靠近可上车", "Walk up to your rover outside"),
+        tr("车停在屋外，靠近可上车", "Walk up to your vehicle outside"),
         2.7,
       );
     e === "radio" &&
@@ -1014,7 +1108,20 @@ function beginPlacement(e, t) {
   if (t && game.launchPending === t.id)
     return notice(tr("发射中", "Launch in progress"));
   let n = t;
-  if (!t) {
+  if (!t && e === "wall") {
+    const hut = nearest(player, game.buildings, 14, (b) => b.kind === "hut");
+    n = hut || player;
+  }
+  if (
+    !t &&
+    e === "hut" &&
+    !game.home() &&
+    distance(player, { x: 1, z: 0 }) < 10
+  ) {
+    const centre = { x: 1, z: 0 };
+    if (game.valid({ ...centre, r: s.r, kind: e })) n = centre;
+  }
+  if (!n) {
     const r =
         ["tower", "wall"].includes(e) && distance(player, game.home()) < 10
           ? game.home()
@@ -1042,15 +1149,15 @@ function beginPlacement(e, t) {
   }
   placement = {
     kind: e,
-    r: s.r,
+    r: t?.r ?? s.r,
     radius: s.radius,
     x: n.x,
     z: n.z,
     moving: t,
     rot: t?.rot ?? player.heading - 0.32,
     focus: {
-      x: player.x,
-      z: player.z,
+      x: e === "wall" ? n.x : player.x,
+      z: e === "wall" ? n.z : player.z,
       heading: player.heading,
     },
   };
@@ -1066,7 +1173,13 @@ function validatePlacement() {
   const e = placement.ok
     ? tr("拖动选址", "Drag to place")
     : tr("这里放不下", "Blocked");
-  setText("placement", e);
+  setText(
+    "placement",
+    e +
+      (placement.kind === "wall"
+        ? " · " + tr("半径 ", "Radius ") + placement.r + " m"
+        : ""),
+  );
   byId("placement").style.color = placement.ok ? "#d3ffa8" : "#ff9674";
 }
 function showBuilding(e) {
@@ -1078,7 +1191,9 @@ function showBuilding(e) {
         ? ""
         : action(
             "up",
-            tr("升级", "Upgrade") + price(upgradeCost(e)),
+            (e.kind === "wall"
+              ? tr("扩建至 ", "Expand to ") + fenceRadius(e.level + 1) + " m"
+              : tr("升级", "Upgrade")) + price(upgradeCost(e)),
             "lime",
             "U",
           ),
@@ -1115,8 +1230,18 @@ function showBuilding(e) {
      tower: ["升级提升射速与火力", "Faster, harder hits"],
      farm: ["升级加快生长", "Grow food faster"],
      wall: [
-       "耐久 " + Math.ceil(e.armor) + " / 75",
-       "Armor " + Math.ceil(e.armor) + " / 75",
+       "半径 " +
+         e.r +
+         " m · 耐久 " +
+         Math.ceil(e.armor) +
+         " / " +
+         fenceArmor(e.level),
+       "Radius " +
+         e.r +
+         " m · Armor " +
+         Math.ceil(e.armor) +
+         " / " +
+         fenceArmor(e.level),
      ],
      relay: ["每波获胜增加 3 位居民", "Win to gain 3 crew"],
      forge: ["库存至少 16 金属时开工", "Runs with 16+ scrap"],
@@ -1125,17 +1250,6 @@ function showBuilding(e) {
    }[e.kind],
  )}</p>
  <div class="row">${r}${["relay", "shuttle"].includes(e.kind) ? "" : n}${o}</div><div class="row">${action("move", tr("移动", "Move"), "sea", "G")}${a}</div>`,
-  );
-}
-function showGear() {
-  const e = game.level;
-  panel(
-    "gear",
-    tr("拾荒装备", "Salvage kit") + "  Lv." + e,
-    `<div class="row" style="font-size:3.2rem">${icon("hero")}</div>
- <div class="row">${counter("metal", game.metal).replace('id="metal"', "")}${counter("core", game.cores).replace('id="core"', "")}</div>
- <p>${tr("生命", "HP")} <b>${game.maxHP()}</b>　${tr("火力", "Power")} <b>${8 + e * 3}</b>　${tr("吸力", "Reach")} <b>${game.reach().toFixed(1)} m</b></p>
- <div class="row">${e < 6 ? action("power", icon("upgrade") + tr("全面升级", "Upgrade") + price(levelCosts[e]), "lime", "U") : tr("已满级", "Max level")}</div><small>${tr("清理垃圾堆、击败敌人或精炼金属可获能量芯", "Find cores in heaps, battles or the refinery.")}</small><b>${game.cleared.map((t) => tr(...bonuses[t])).join(" · ")}</b>`,
   );
 }
 function showPause() {
@@ -1147,6 +1261,7 @@ function showPause() {
     e("music", "配乐", "Music") +
       e("sound", "音效", "Sound") +
       e("shake", "镜头震动", "Camera shake") +
+      `<div class="prefs">${tr("测试 · 无限金币和经验", "Test · Unlimited coins & XP")}<button role="switch" aria-label="${tr("无限金币和经验", "Unlimited coins and XP")}" aria-checked="${game.sandbox}" class="switch ${game.sandbox ? "" : "off"}" data-act="sandbox">${game.sandbox ? tr("开", "ON") : tr("关", "OFF")}</button></div>` +
       `<div class="prefs">语言 / Language${action("language", tr("中文", "English"), "sea")}</div>
  <div class="row">${action("replay", tr("重看序章", "Replay intro"), "sea")}</div>
  <div class="row">${action("reset", tr("重新开始", "New game"), "red")}${action("close", tr("继续游戏", "Resume"), "lime")}</div>
@@ -1154,7 +1269,26 @@ function showPause() {
   );
 }
 function showCrew() {
-  if (!game.crew.length) return;
+  if (!game.crew.length)
+    return panel(
+      "workers",
+      tr("出战小队", "Field squad"),
+      teamCards() +
+        "<p>" +
+        tr(
+          "建好小屋后，靠近空投冰箱救出居民。",
+          "Build a haven, then approach the fallen fridge to rescue your crew.",
+        ) +
+        "</p>" +
+        (game.sandbox && !game.inside
+          ? action(
+              "recruit",
+              tr("测试 · 招募 3 名护卫", "Test · Recruit 3 escorts"),
+              "lime",
+            )
+          : "") +
+        testButtons(),
+    );
   const e = [
     tr("带回附近的废品", "Bring scrap home"),
     tr("跟你出门战斗", "Follow and fight"),
@@ -1162,15 +1296,17 @@ function showCrew() {
   ];
   panel(
     "workers",
-    tr("居民分工", "Crew") + "　" + game.crew.length + "/" + crewLimit,
-    `<p>${tr("点击 ＋ 从其他岗位调入一人", "Use + to transfer a worker")}</p>` +
+    tr("小队与分工", "Crew") + "　" + game.crew.length + "/" + crewLimit,
+    teamCards() +
+      `<small>${tr("用 ＋ 调入护卫，按 A、B、C 顺序编组", "Use + for escorts. Squads fill in A, B, C order.")}</small>` +
       roles
         .map(
           ([t, s], n) =>
             `<div class="job"><div class="role">${tr(t, s)}<small>${e[n]}</small></div><button class="round" data-act="minus-${n}">−</button><b>${game.jobs[n]}</b><button class="round lime" data-act="plus-${n}">+</button></div>`,
         )
         .join("") +
-      (game.won
+      testButtons() +
+      (game.won && !game.raid
         ? '<div class="row">' +
           action("next", tr("召集下一波", "Call survivors"), "gold") +
           "</div>"
@@ -1185,8 +1321,8 @@ function showMap(e = false) {
       `
  <div class="row">${action("flip", e ? tr("回到正面", "Near side") : tr("查看背面", "Far side"), "sea")}</div>
  <canvas id="atlas" width="540" height="540"></canvas>
- <small>${label(climate(game).area)}　${tr("绿点是垃圾，红圈是首领", "Green scrap · Red bosses")}</small>
- ${game.vehicle && !game.driving ? '<div class="row">' + action("find-car", tr("找车", "Locate rover"), "sea") + "</div>" : ""}
+ <small>${label(climate(game).area)}　${tr("黄虚线是建造空地，绿点是废品，红圈是首领", "Gold dashes mark clearings · Green scrap · Red bosses")}</small>
+ ${game.vehicle && !game.driving ? '<div class="row">' + action("find-car", tr("找车", "Locate vehicle"), "sea") + "</div>" : ""}
  <div class="row">${action("unmark", tr("取消标记", "Clear pin"), "sea")}${game.home() ? action("return", icon("home") + tr("回家", "Recall"), "gold", "H") : ""}</div>`,
     ),
     (byId("atlas").dataset.flip = +e),
@@ -1238,6 +1374,7 @@ function launch(e) {
 function followQuest() {
   if (game.inside) return showWorkshop();
   let e = objective(game);
+  if (e === "recycle") return showBag();
   if (e === "pin") game.waypoint = null;
   else if (e === "defend") recall();
   else if (e === "start") callRaid();
@@ -1279,6 +1416,49 @@ function dispatch(e) {
     sound.play("snap", -7),
     !(placement && !["turn", "cancel", "confirm"].includes(e)))
   ) {
+    if (e.startsWith("team-")) return showGear(Number(e.slice(5)));
+    if (e.startsWith("equip-")) {
+      const id = e.slice(6);
+      if (!game.equip(id, targetTeam))
+        return notice(tr("金币不足", "Not enough coins"));
+      save();
+      if (targetTeam >= 0) showCrew();
+      else {
+        closePanel();
+        notice(label(weapons[id]) + tr(" · 已装备", " equipped"), 1.25);
+      }
+      return;
+    }
+    if (e.startsWith("use-") || e === "recycle") {
+      if (game.recycle(e === "recycle" ? null : e.slice(4))) {
+        save();
+        if (e === "recycle") closePanel();
+        else showBag();
+      }
+      return;
+    }
+    if (e.startsWith("deploy-")) {
+      if (game.inside) return notice(tr("出门后再调车", "Step outside first"));
+      if (game.driving) return notice(tr("请先下车", "Get off first"));
+      if (
+        game.bag.length + game.pulls.length > baseCapacity(game) &&
+        e !== "deploy-trike"
+      )
+        return notice(
+          tr("先拆解三轮车里的额外物品", "Recycle the extra cargo first"),
+        );
+      const kind = e.slice(7);
+      if (!game.deploy(kind))
+        return notice(
+          tr("金币不足或附近没有空位", "Need coins or a clear spot"),
+        );
+      closePanel();
+      save();
+      notice(
+        label(vehicleTypes[kind]) + tr(" · 靠近上车", " · Approach to ride"),
+      );
+      return;
+    }
     if (e.startsWith("make-")) return craft(e.slice(5));
     if (e.startsWith("pick-")) return beginPlacement(e.slice(5));
     if (e.startsWith("toggle-")) {
@@ -1303,6 +1483,40 @@ function dispatch(e) {
       return;
     }
     switch (e) {
+      case "bag":
+        return showBag();
+      case "garage":
+        return showGarage();
+      case "sandbox":
+        game.sandbox = !game.sandbox;
+        save();
+        showPause();
+        return;
+      case "recruit":
+        if (game.testSquad()) {
+          save();
+          closePanel();
+          notice(tr("护卫已出战", "Escorts deployed"));
+        }
+        return;
+      case "encounter":
+        if (game.sandbox && game.encounter()) closePanel();
+        else notice(tr("当前敌群已达上限", "Enemy limit reached"));
+        return;
+      case "expand":
+      case "supply":
+        if (!game[e]()) return notice(tr("金币不足", "Not enough coins"));
+        save();
+        showBag();
+        if (e === "supply")
+          notice(
+            tr(
+              "补给到达 · +40 金属 +3 能量芯",
+              "Supplies · +40 scrap +3 cores",
+            ),
+            1.2,
+          );
+        return;
       case "flip":
         return showMap(
           !byId("atlas").dataset.flip || byId("atlas").dataset.flip === "0",
@@ -1329,6 +1543,7 @@ function dispatch(e) {
         game.leave();
         break;
       case "ride":
+        if (modal) closePanel();
         game.ride();
         break;
       case "go-launch":
@@ -1375,7 +1590,9 @@ function dispatch(e) {
         );
         break;
       case "erase":
-        localStorage.removeItem("haven-v2");
+        // Keep the original v0.2 save intact even after starting a new v0.3 game.
+        if (!writeStore("v3", createGame().snapshot()))
+          return notice(tr("存档写入失败", "Cannot write save"));
         erasing = true;
         location.reload();
         break;
@@ -1397,10 +1614,38 @@ function dispatch(e) {
         game.remove(selected) && closePanel();
         break;
       case "power":
+        if (!game.upgrade(player))
+          return notice(
+            tr(
+              "经验不足 · 拾荒或击败敌人",
+              "Gain XP from salvaging and combat",
+            ),
+          );
+        save();
+        showGear();
+        return;
       case "up":
-        game.upgrade(e === "power" ? player : selected)
-          ? closePanel()
-          : notice(tr("材料还不够", "Need more parts"));
+        if (
+          selected.kind === "wall" &&
+          !canEnclose(
+            {
+              ...selected,
+              r: fenceRadius(selected.level + 1),
+              moving: selected,
+            },
+            game.buildings,
+          )
+        )
+          return notice(
+            tr(
+              "扩建路径上有建筑，先移动建筑或围栏",
+              "Move the building or fence to clear the new perimeter",
+            ),
+          );
+        if (game.upgrade(selected)) {
+          save();
+          closePanel();
+        } else notice(tr("材料还不够", "Need more parts"));
         break;
       case "find-car":
         closePanel();
@@ -1410,11 +1655,11 @@ function dispatch(e) {
               z: game.vehicle.z,
               r: 1.7,
             }),
-            notice(tr("已标记越野车位置", "Rover marked on the map")))
+            notice(tr("已标记载具位置", "Vehicle marked on the map")))
           : game.driving || game.ride();
         break;
       case "inspect":
-        showBuilding(nearest(player, game.buildings, 3.84));
+        showBuilding(inspectable());
         break;
       case "workers":
         showCrew();
@@ -1503,6 +1748,7 @@ function pointerUp(e) {
       let t = performance.now();
       if (t - hi < 345 && (!byId("notice").hidden || !byId("zone").hidden)) {
         byId("notice").hidden = byId("zone").hidden = true;
+        impacts.effects.length = 0;
         pointer = null;
         return;
       }
@@ -1554,6 +1800,15 @@ function pointerUp(e) {
         return;
       }
       const n = game.buildings.find((r) => {
+        if (r.kind === "wall") {
+          const edge = offset(r, r.r, bearing(r, s));
+          const screen = view.screen(edge.x, edge.z, 0.55);
+          return (
+            screen.visible &&
+            Math.hypot(screen.x - e.clientX, screen.y - e.clientY) <
+              Math.max(16, view.px * 0.77)
+          );
+        }
         const o = view.screen(r.x, r.z, 1.23);
         return (
           o.visible &&
@@ -1567,7 +1822,12 @@ function pointerUp(e) {
           z: game.fridge.z,
         };
       else {
-        let r = nearest(s, game.piles, 1.94, (o) => !o.empty);
+        let r = nearest(
+          s,
+          game.piles,
+          2.95,
+          (o) => !o.empty && distance(s, o) < o.r + 0.78,
+        );
         r ? game.approach(r) : (game.dest = s);
       }
     }
@@ -1614,19 +1874,27 @@ window.addEventListener("keydown", (e) => {
       {
         KeyB: "build",
         KeyE: "gear",
+        KeyV: "garage",
+        KeyI: "bag",
         KeyM: "map",
         KeyC: "workers",
         KeyF: "detail",
       }[t] === modal
     )
       return closePanel();
-    if (modal === "work" && /^Digit[1-4]$/.test(t))
+    if (modal === "garage" && t === "KeyF" && game.vehicle && !game.inside)
+      return dispatch(game.driving ? "ride" : "find-car");
+    if (modal === "work" && /^Digit[1-6]$/.test(t))
       return craft(Object.keys(recipes)[+t[5] - 1]);
     if (modal === "work" && ["KeyB", "KeyF"].includes(t)) return closePanel();
     modal === "build" &&
       /^Digit[1-9]$/.test(t) &&
       dispatch("pick-" + Object.keys(plans)[+t[5] - 1]);
-    modal === "gear" && t === "KeyU" && game.level < 6 && dispatch("power");
+    modal === "gear" &&
+      targetTeam < 0 &&
+      t === "KeyU" &&
+      game.level < 6 &&
+      dispatch("power");
     modal === "map" && t === "KeyH" && dispatch("return");
     modal === "detail" &&
       (t === "KeyG" && dispatch("move"),
@@ -1644,6 +1912,8 @@ window.addEventListener("keydown", (e) => {
       KeyQ: "work",
       KeyB: "work",
       KeyE: "gear",
+      KeyV: "garage",
+      KeyI: "bag",
       Escape: "pause",
     }[t];
     if (n) return dispatch(n);
@@ -1658,6 +1928,8 @@ window.addEventListener("keydown", (e) => {
     KeyM: "map",
     Escape: "pause",
     KeyE: "gear",
+    KeyV: "garage",
+    KeyI: "bag",
     KeyF: interaction()[0],
     KeyH: "return",
   }[t];
