@@ -1,6 +1,10 @@
-# 废星收容所 · Scrap Haven 0.3.0
+# 废星收容所 · Scrap Haven 0.3.1
 
 在一颗球形废星上拾荒、建造小屋、营救居民，带着护卫探索六片危险区域，最后修好飞船返航。支持键盘、鼠标和触屏。
+
+[打开 GitHub Pages 试玩](https://cxcboss.github.io/scrap-haven/)
+
+0.3.1 更新了草地、山坡、土路和湖岸。花草沿小径和水边成簇分布，地图上仍有 12 处建造平地。进入建造模式时可直接在地面上查看建筑占地和作用范围。主角、小队、敌人、载具、武器、废料和基地建筑也更新了外形与材质。
 
 ## 快速试玩
 
@@ -44,14 +48,16 @@
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-在浏览器打开 [本地游戏](http://127.0.0.1:8000/)。使用 Node.js 22 或更高版本运行 `npm test` 检查玩法。
+在浏览器打开 [本地游戏](http://127.0.0.1:8000/)。使用 Node.js 22 或更高版本运行 `npm test` 检查玩法、地形衔接与模型几何。
 
 - `src/world.js`、`src/terrain.js` 和 `src/planet.js` 负责球面坐标、地貌和废品堆生成。
+- `src/landscape.js` 和 `src/ground-material.js` 负责地貌过渡、地表纹理和水岸动画。
+- `src/mesh-kit.js`、`src/models.js`、`src/field-models.js` 和 `src/workshop-models.js` 定义模型与材质。
 - `src/game.js` 处理模拟和存档，`src/combat.js`、`src/equipment.js` 处理战斗与物品。
-- `src/view.js`、`src/pilot.js`、`src/field-models.js`、`src/fences.js`、`src/impact.js` 负责 3D 场景、角色、围栏和战斗特效。
+- `src/view.js`、`src/pilot.js`、`src/fences.js`、`src/impact.js` 负责 3D 场景、角色、围栏和战斗特效。
 - `src/main.js` 连接输入、界面和游戏，`src/loadout.js` 负责装备、背包、车库与小队。
 - `assets/` 保留原有 Three.js 引擎文件，许可见 `THREE-LICENSE.txt`。
 
 ## 存档
 
-进度和设置保存在当前浏览器的本地存储中。首次进入 0.3.0 会从新地图开始，刷新页面可以继续游戏。不同网址和浏览器之间不会自动同步。
+进度和设置保存在当前浏览器的本地存储中。刷新页面可以继续游戏。不同网址和浏览器之间不会自动同步。

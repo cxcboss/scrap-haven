@@ -5,9 +5,7 @@ import { weapons, vehicleTypes } from "./equipment.js";
 import {
   WebGLRenderer,
   Vector3,
-  BufferGeometry,
   Color,
-  BufferAttribute,
   Mesh,
   Group,
   Scene,
@@ -35,8 +33,6 @@ import {
   Vector2,
   Plane,
   WebGLRenderTarget,
-  LineSegments,
-  LineBasicMaterial,
 } from "./engine.js";
 import { model } from "./models.js";
 import { Pilot } from "./pilot.js";
@@ -212,46 +208,6 @@ const Zs = Math.PI / 2,
     tower: 1.18,
     fridge: 1.03,
   };
-function _s() {
-  const e = new BufferGeometry(),
-    t = 24,
-    s = new BufferAttribute(new Float32Array((2 * t + 1) ** 2 * 3), 3),
-    n = [];
-  for (let o = 0; o <= 2 * t; o++)
-    for (let a = 0; a <= 2 * t; a++) {
-      const i = o * (2 * t + 1) + a;
-      o && n.push(i - 2 * t - 1, i);
-      a && n.push(i - 1, i);
-    }
-  e.setAttribute("position", s);
-  e.setIndex(n);
-  const r = new LineSegments(
-    e,
-    new LineBasicMaterial({
-      color: 15335386,
-      transparent: true,
-      opacity: 0.246,
-    }),
-  );
-  return (
-    (r.frustumCulled = false),
-    (r.recenter = (o) => {
-      if (!(r.userData.anchor && distance(o, r.userData.anchor) < 6)) {
-        r.userData.anchor = {
-          ...o,
-        };
-        for (let a = -t, i = 0; a <= t; a++)
-          for (let c = -t; c <= t; c++) {
-            const d = step(o, c, a, o.heading),
-              u = onSurface(d.x, d.z, 0.065);
-            s.setXYZ(i++, u.x, u.y, u.z);
-          }
-        s.needsUpdate = true;
-      }
-    }),
-    r
-  );
-}
 function oi(e) {
   e.add(new HemisphereLight(16774399, 14004187, 1.536));
   const t = new DirectionalLight(16772553, 2.332);
@@ -288,7 +244,7 @@ function Js() {
   );
 }
 class WorldView {
-  constructor(t) {
+  constructor(t, game) {
     this.canvas = t;
     this.r = new WebGLRenderer({
       canvas: t,
@@ -313,9 +269,9 @@ class WorldView {
     this.globe = new Group();
     this.globe.position.set(0, -planetRadius, 0);
     s.add(this.globe);
-    this.ground = makeTerrain();
+    this.ground = makeTerrain(game.decor);
     this.globe.add(this.ground);
-    plantGround(this.globe);
+    this.showGroundCover = plantGround(this.globe);
     this.tex = Js();
     this.shadow = new InstancedMesh(
       new PlaneGeometry(2, 2).rotateX(-Zs),
@@ -360,8 +316,6 @@ class WorldView {
     this.area = makeRing(1, 0.011, 16777132, 0.7);
     this.dest = makeRing(0.368, 0.071, 15925171);
     this.globe.add(this.base, this.sel, this.bound, this.area, this.dest);
-    this.grid = _s();
-    this.globe.add(this.grid);
     this.house = new Group();
     this.house.add(model("cabin"));
     this.indoorPilot = new Pilot();
@@ -398,8 +352,6 @@ class WorldView {
       a = this.cam,
       i = this.scene,
       c = (this.inside = !!t.inside);
-    this.grid.visible = !!n;
-    n && this.grid.recenter(o);
     this.ground.userData.tide.value = this.time;
     this.house.visible = c;
     this.globe.visible = !c;
@@ -444,7 +396,10 @@ class WorldView {
     orient(this.globe.quaternion, o, o.heading ?? r.heading).invert();
     this.globe.position.y = -planetRadius - heightAt(o.x, o.z);
     this.globe.updateMatrixWorld();
-    c || this.ground.selectTiles(this.globe, a, o);
+    if (!c) {
+      this.ground.selectTiles(this.globe, a, o);
+      this.showGroundCover(a, o);
+    }
     this.light += ((c ? 1 : d.light) - this.light) * (1 - Math.exp(-s * 3));
     const R = this.light;
     for (let p = 0; p < 2; p++) {

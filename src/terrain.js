@@ -1,15 +1,20 @@
+import { groundMaterial } from "./ground-material.js";
+import {
+  smooth,
+  planetPoint,
+  shoreline,
+  trail,
+  ridge,
+  ridgeWeight,
+} from "./landscape.js";
 import { clearings } from "./world.js";
 import {
-  MeshStandardMaterial,
   Vector3,
   Quaternion,
   Mesh,
   PlaneGeometry,
-  CanvasTexture,
-  SRGBColorSpace,
   InstancedMesh,
   Object3D,
-  RepeatWrapping,
   Box3,
   Sphere,
   DynamicDrawUsage,
@@ -24,34 +29,16 @@ import {
   clamp,
   longitude,
   distance,
-  bearing,
   offset,
   rng,
-  zones,
   lakes,
 } from "./planet.js";
 const columns = 576,
   rows = 288,
-  elevations = new Float32Array((columns + 1) * (rows + 1)),
-  smooth = (e) => {
-    const t = clamp(e, 0, 1);
-    return t * t * (3 - 2 * t);
-  },
-  unitCoords = (e, t) => [
-    planetRadius * Math.sin(e / planetRadius) * Math.cos(t / planetRadius),
-    planetRadius * Math.cos(e / planetRadius) * Math.cos(t / planetRadius),
-    planetRadius * Math.sin(t / planetRadius),
-  ],
-  shores = lakes.map((e) => [...unitCoords(e.x, e.z), e.r]);
+  elevations = new Float32Array((columns + 1) * (rows + 1));
 function elevation(e, t) {
-  let [s, n, r] = unitCoords(e, t),
-    o = 22;
-  for (const [k, b, g, y] of shores)
-    Math.abs(r - g) > y + 7 ||
-      (o = Math.min(
-        o,
-        Math.sqrt((k - s) ** 2 + (b - n) ** 2 + (g - r) ** 2) - y,
-      ));
+  const [s, n, r] = planetPoint(e, t),
+    o = shoreline(s, n, r);
   if (o < -0.18) return -0.31;
   const a = smooth(
       (Math.sqrt(2 * planetRadius * Math.max(0, planetRadius - n)) - 4.55) / 15,
@@ -74,9 +61,9 @@ function elevation(e, t) {
   let v =
     0.035 + 0.087 * c + a * (0.85 + 0.78 * c + d + u * u * (0.31 + 0.73 * i));
   // Stepped ridges rise beyond the grassland, with a pass following the trail.
-  if (n > 18) {
-    const rim = -r + Math.sin(s * 0.48) * 1.02 + Math.cos(s * 0.85) * 0.36;
-    const pass = smooth(Math.abs(s + 1.35) / 6);
+  if (n > 12) {
+    const rim = ridge(s, r);
+    const pass = ridgeWeight(s, n);
     v +=
       (1.03 * smooth((rim - 9.9) / 1.64) + 1.5 * smooth((rim - 13.9) / 1.35)) *
       pass;
@@ -87,16 +74,22 @@ function elevation(e, t) {
     (v - 0.02) * smooth((o - 0.39) / 5.79);
   // Grade the building sites after shore erosion. Keep water and beach at lake level.
   let grade = 0,
-    height = 0;
+    height = 0,
+    strongest = 0;
   for (const flat of clearings) {
     if (Math.abs(flat.z - t) > flat.r + 3) continue;
     const weight = 1 - smooth((distance({ x: e, z: t }, flat) - flat.r) / 3);
-    if (weight > grade) {
-      grade = weight;
-      height = flat.height;
-    }
+    if (weight === 1)
+      return shore + (flat.height - shore) * smooth((o - 0.13) / 1.75);
+    // Weighted skirts avoid a vertical cut where two gradients meet.
+    const influence = weight / (1 - weight);
+    height += influence * flat.height;
+    grade += influence;
+    strongest = Math.max(strongest, weight);
   }
-  return shore + (height - shore) * grade * smooth((o - 0.13) / 1.75);
+  return grade
+    ? shore + (height / grade - shore) * strongest * smooth((o - 0.13) / 1.75)
+    : shore;
 }
 for (let e = 0; e <= rows; e++)
   for (let t = 0; t <= columns; t++)
@@ -214,7 +207,7 @@ function tileCuller(e) {
     e.setDrawRange(0, S);
   };
 }
-function makeTerrain() {
+function makeTerrain(decor = []) {
   const e = new PlaneGeometry(circumference, pole * 2, columns, rows),
     { position: t, normal: s } = e.attributes;
   for (let a = 0; a < t.count; a++) {
@@ -235,333 +228,170 @@ function makeTerrain() {
     s.setXYZ(a, 0, 0, -1);
     s.setXYZ(rows * (columns + 1) + a, 0, 0, 1);
   }
-  const n = new MeshStandardMaterial({
-      map: paintTerrain(),
-      roughness: 0.965,
-    }),
-    r = {
-      value: 0,
-    };
-  n.onBeforeCompile = (a) => {
-    a.uniforms.tide = r;
-    a.vertexShader =
-      `varying vec3 rockPos;
-` +
-      a.vertexShader.replace(
-        "#include <begin_vertex>",
-        `#include <begin_vertex>
- rockPos=position;`,
-      );
-    a.fragmentShader =
-      `varying vec3 rockPos; uniform float tide;
-` +
-      a.fragmentShader
-        .replace(
-          "#include <map_fragment>",
-          `
-    #include <map_fragment>
-    float lake = smoothstep(.055,.155, min(diffuseColor.b, diffuseColor.g)-diffuseColor.r)*(1.-smoothstep(.06,.16,diffuseColor.r));
-    vec2 p = vec2(rockPos.x-.47*rockPos.y,rockPos.z+.39*rockPos.y);
-    // Reduce sub-pixel highlights toward the horizon and keep linear color in gamut.
-    float waveStrength = lake * (1. - smoothstep(79.,95.,vViewPosition.z));
-    if(waveStrength>.01){
-      vec2 q=p+vec2(.38*sin(p.y*2.65+p.x*.83+tide*.59),.158*cos(p.x*3.84-tide)+.118*sin(p.y*2.81+p.x*.823));
-      vec2 ripples = q*vec2(3.76,7.79);
-      float w1=sin(ripples.y+tide*1.66+1.55*cos(ripples.x*.61+tide*.54));
-      float w2=cos(ripples.x+sin(ripples.y-.76*tide)*.59+tide*.84);
-      float glint=smoothstep(1.79,1.985,w1+w2)*(.66+.34*sin(p.x*1.39+p.y*2.+tide));
-      float net=abs(w1*.61+w2*.4+sin(2.7*p.y+tide));
-      diffuseColor.rgb+=waveStrength*(vec3(.008,.037,.046)*w1+vec3(.032,.063,.056)*(1.-smoothstep(.025,.153,net))+glint*vec3(.37,.61,.46));
-      diffuseColor.rgb=max(vec3(.001),diffuseColor.rgb);
-    }
-   `,
-        )
-        .replace(
-          "#include <roughnessmap_fragment>",
-          `#include <roughnessmap_fragment>
- roughnessFactor=mix(roughnessFactor,.27,lake);`,
+  const { material, tide } = groundMaterial(decor);
+  const ground = new Mesh(e, material);
+  ground.userData.tide = tide;
+  ground.selectTiles = tileCuller(e);
+  ground.receiveShadow = true;
+  return ground;
+}
+function plantGround(globe) {
+  const random = rng(591),
+    beds = new Map(),
+    anchor = new Object3D();
+  function plant(kind, point, size, lift = -0.013) {
+    if (!beds.has(kind)) beds.set(kind, []);
+    place(anchor, point, lift, random() * Math.PI * 2);
+    anchor.scale.setScalar(size);
+    anchor.updateMatrix();
+    beds.get(kind).push(...anchor.matrix.elements);
+  }
+  function tuft(site, size) {
+    const xyz = planetPoint(site.x, site.z);
+    if (shoreline(...xyz) > 0.38 && trail(...xyz) < 0.48)
+      plant("tuft", site, size);
+  }
+  for (const lake of lakes) {
+    for (let i = 0; i < 16; i++) {
+      const angle = random() * 6.28;
+      const edge = offset(lake, lake.r + 0.36 + random() * 0.33, angle);
+      if (i % 3 === 0) {
+        plant("reeds", edge, 0.79 + random() * 0.47);
+        plant(
+          "reeds",
+          offset(edge, 0.41, angle + 1.39),
+          0.48 + random() * 0.41,
         );
-  };
-  const o = new Mesh(e, n);
-  return (
-    (o.userData.tide = r),
-    (o.selectTiles = tileCuller(e)),
-    (o.receiveShadow = true),
-    o
-  );
-}
-function paintTerrain() {
-  const e = document.createElement("canvas"),
-    t = (e.width = 3072),
-    s = (e.height = t / 2),
-    n = e.getContext("2d"),
-    r = rng(7124),
-    o = n.createImageData(t, s),
-    a = o.data,
-    i = [
-      [106, 170, 87],
-      [215, 146, 75],
-      [125, 98, 165],
-      [154, 100, 81],
-      [141, 170, 191],
-      [128, 155, 176],
-      [118, 76, 129],
-    ],
-    c = zones.map((g) => ({
-      v: spherical(g.x, g.z),
-      color: i[g.id],
-    })),
-    d = lakes.map((g) => ({
-      ...g,
-      v: spherical(g.x, g.z),
-    })),
-    u = zones.slice(1, 4).map((g) => ({
-      dx: Math.sin(
-        bearing(
-          {
-            x: 0,
-            z: 0,
-          },
-          g,
-        ),
-      ),
-      dz: Math.cos(
-        bearing(
-          {
-            x: 0,
-            z: 0,
-          },
-          g,
-        ),
-      ),
-    })),
-    v = new Float32Array(t),
-    k = new Float32Array(t);
-  for (let g = 0; g < t; g++) {
-    v[g] = Math.sin((g / t - 0.5) * Math.PI * 2);
-    k[g] = Math.cos((g / t - 0.5) * Math.PI * 2);
-  }
-  for (let g = 0; g < s; g++) {
-    const y = (g / s - 0.5) * pole * 2,
-      S = Math.sin(y / planetRadius) * planetRadius,
-      $ = Math.cos(y / planetRadius) * planetRadius,
-      R = d.filter((p) => Math.abs(y - p.z) < p.r + 2);
-    for (let p = 0; p < t; p++) {
-      const E = $ * v[p],
-        H = $ * k[p];
-      let U = 0,
-        O = 0,
-        Q = 0,
-        oe = 0;
-      for (const ne of c) {
-        const Te =
-          1 /
-          ((E - ne.v.x) ** 2 + (H - ne.v.y) ** 2 + (S - ne.v.z) ** 2 + 65) ** 2;
-        U += Te;
-        O += Te * ne.color[0];
-        Q += Te * ne.color[1];
-        oe += Te * ne.color[2];
+      } else if (i % 3 === 1) {
+        plant("scree", edge, 0.62 + random() * 0.64);
+      } else {
+        plant(
+          "lily",
+          offset(lake, lake.r - 0.85 - random() * 1.12, angle),
+          0.6 + random() * 0.51,
+          0.024,
+        );
       }
-      let je =
-          Math.sin(E * 0.851 + 0.32 * S - 0.217 * H) +
-          0.72 * Math.cos(S * 1.29 + Math.sin(H * 4)) +
-          0.78 * Math.cos(S * 0.48 + E * 0.37),
-        Z =
-          Math.cos(E * 4.53 + S * 2.68 + H * 1.02) *
-            Math.sin(3.81 * S + H * 0.43) +
-          0.52 * Math.cos(S * 2.83 - E * 3.59),
-        ee = 6.1 * je + 3.95 * Z + (r() - 0.5) * 9;
-      const Le =
-          E +
-          0.57 * Math.sin(S * 0.766) +
-          0.18 * Math.sin(4.31 * S + E) +
-          0.051 * ee,
-        _e =
-          S +
-          0.47 * Math.sin(E * 0.85) +
-          0.114 * Math.sin(3.5 * E + S) +
-          0.037 * ee;
-      let D = Math.max(0, 1 - Math.hypot(E + 8, S + 9) * 0.225),
-        F = 0;
-      if (H > 13)
-        for (let ne of u) {
-          const Me = ne.dx * Le + ne.dz * _e;
-          if (Me > -1 && Me < 34) {
-            const Te = Math.abs(Le * ne.dz - _e * ne.dx);
-            D = Math.max(D, clamp(1.36 - Te + Z * 0.168, 0, 0.915));
-            F = Math.max(F, clamp(1 - Math.abs(Te - 0.548) * 4.94, 0, 1));
-          }
-        }
-      if ((H < 0 && (D = 0), H > 18 && E < 1 && S < 0)) {
-        const ne = Math.abs(S + 9.1 + 0.7 * (E + 8)),
-          Me =
-            clamp(1.06 - (ne + 0.07 * Z) * 0.406, 0, 1) *
-            clamp(1 - Math.abs(E + 8.74) * 0.235, 0, 1);
-        D = Math.max(Me * 0.95, D);
-        ee -= Me * 112;
-      }
-      if (((ee -= F * 11), !D && H > 18)) {
-        const ne = clamp(je * 0.89 + Z * 0.49, 0, 1);
-        O += U * (ne * 19 - 9);
-        Q += U * (ne * 6 - 2);
-        oe += U * (9 - ne * 21);
-      }
-      O = (O / U) * (1 - D) + 217 * D;
-      Q = (Q / U) * (1 - D) + 168 * D;
-      oe = (oe / U) * (1 - D) + 109 * D;
-      // Elevation bands expose warm stone on terrace faces.
-      if (H > 18 && S < -8) {
-        const rim = -S + Math.sin(E * 0.48) * 1.02 + Math.cos(E * 0.85) * 0.36;
-        const face =
-          clamp(
-            1.45 -
-              Math.min(Math.abs(rim - 10.92), Math.abs(rim - 14.64)) * 1.53,
-            0,
-            1,
-          ) * smooth(Math.abs(E + 1.35) / 6);
-        O += (163 - O) * face;
-        Q += (108 - Q) * face;
-        oe += (73 - oe) * face;
-        ee += face * (Math.sin(rim * 12) * 7 + Z * 4);
-      }
-      const fe = clamp(
-        Math.max(
-          (Math.abs(y) - 41) / 7.41,
-          ((-H - 1) / 12) * clamp((-S - 1) / 12, 0, 1),
-        ) +
-          0.117 * Z,
-        0,
-        1,
-      );
-      fe > 0.08 && (ee *= 1 - 0.41 * fe);
-      O += (213 - O) * fe;
-      Q += (229 - Q) * fe;
-      oe += (235 - oe) * fe;
-      for (let ne of R) {
-        const Me =
-          Math.sqrt((E - ne.v.x) ** 2 + (H - ne.v.y) ** 2 + (S - ne.v.z) ** 2) -
-          ne.r +
-          0.116 * Math.sin(E * 4.14 + S * 2.71) +
-          0.083 * Math.cos(S * 6.61);
-        if (Me > 0.956 + 0.14 * Z) continue;
-        const Te = clamp(-Me * 0.328, 0, 1),
-          Zt = Math.sin(E * 0.682 + S * 13 + Math.sin(E * 3));
-        if (Me > 0.56) {
-          const Ce = clamp((0.94 + 0.14 * Z - Me) * 2.97, 0, 1);
-          O += (203 - O) * Ce;
-          Q += (156 - Q) * Ce;
-          oe += (85 - oe) * Ce;
-        } else if (Me > 0.1) {
-          O = 239;
-          Q = 194;
-          oe = 135;
-          ee -= Me < 0.22 ? 24 : 0;
-        } else if (Me > -0.053) {
-          O = 210;
-          Q = 255;
-          oe = 235;
-        } else {
-          const Ce = clamp(Te - 0.056 * Z, 0, 1);
-          O = 76 - 59 * Ce;
-          Q = 222 - 107 * Ce;
-          oe = 193 - 41 * Ce;
-          ee = ee * 0.52 + (Zt > 0.92 ? 9 : 0) + Math.max(0, 0.41 - Ce) * 11;
-          Ce < 0.18 && Zt > 0.69 && ((O += 31), (Q += 19), (oe += 21));
-        }
-      }
-      const Pe = (p + g * t) * 4;
-      a[Pe] = O + ee;
-      a[Pe + 1] = Q + ee;
-      a[Pe + 2] = oe + ee;
-      a[Pe + 3] = 255;
     }
   }
-  n.putImageData(o, 0, 0);
-  for (let g = 0; g < 13e4; g++) {
-    const y = r() * t,
-      S = r() * s,
-      $ = r() * 2.58 + 0.63;
-    S < 0.084 * s ||
-      S > 0.916 * s ||
-      ((n.fillStyle = r() < 0.51 ? "#ffea9f35" : "#173b3526"),
-      n.beginPath(),
-      n.ellipse(y, S, $ * 1.44, $ * 0.45, r() * 2, 0, 6.284),
-      n.fill());
+  function patch(site) {
+    const xyz = planetPoint(site.x, site.z);
+    const bank = shoreline(...xyz);
+    if (bank < 0.48) return;
+    const snow =
+      Math.abs(site.z) > 44 || (Math.abs(site.x) > 63 && site.z < -10);
+    const bare = trail(...xyz);
+    if (snow || bare > 0.46) {
+      if (random() < 0.38)
+        plant("scree", site, (snow ? 0.46 : 0.24) + random() * 0.43);
+      return;
+    }
+    const growth = random(),
+      size = 0.56 + random() * 0.81;
+    plant("tuft", site, size);
+    if (growth < 0.54) {
+      for (let i = 0; i < 2 + Math.floor(random() * 4); i++)
+        tuft(
+          offset(site, 0.19 + random() * 0.74, i * 2.4 + growth),
+          size * (0.35 + random() * 0.64),
+        );
+    }
+    if (growth < 0.15) {
+      const kind = random() > 0.44 ? "daisies" : "bluebells";
+      plant(kind, site, size);
+      if (random() < 0.62) {
+        const other = offset(site, 0.41 + random() * 0.44, random() * 6.28);
+        if (trail(...planetPoint(other.x, other.z)) < 0.4)
+          plant(kind, other, size * 0.73);
+      }
+    }
   }
-  const b = new CanvasTexture(e);
-  return (
-    (b.wrapS = RepeatWrapping),
-    (b.colorSpace = SRGBColorSpace),
-    (b.anisotropy = 4),
-    b
-  );
-}
-function plantGround(e) {
-  const t = rng(591),
-    s = new Map();
-  function n(r, o, a) {
-    const i = r + ":" + Math.floor(o.x / 15) + ":" + Math.floor(o.z / 15);
-    s.has(i) ||
-      s.set(i, {
-        kind: r,
-        points: [],
-      });
-    s.get(i).points.push({
-      ...o,
-      s: a,
-      rot: t() * 6.28,
+  for (let i = 0; i < 5500; i++)
+    patch({
+      x: (random() - 0.5) * circumference,
+      z: Math.asin(random() * 2 - 1) * planetRadius,
     });
-  }
-  for (let r of lakes) {
-    for (let o = 0; o < 31; o++) {
-      const a = offset(r, r.r + 0.29 + t() * 0.72, t() * 6.28);
-      n(o % 4 === 0 ? "reeds" : "scree", a, 0.48 + t() * 0.67);
+  // Low roadside flowers frame the starter clearing without occupying build space.
+  for (const [x, z] of [
+    [-4.6, -2.2],
+    [-8.6, 1.6],
+    [6, -2],
+    [2.2, 4.2],
+    [9.6, 5],
+    [-6, -6.3],
+    [4, -8.4],
+    [-8, 6.5],
+  ]) {
+    for (let k = 0; k < 3; k++) {
+      const pt = offset({ x, z }, 0.48 * k, 0.45 + k * 2.27);
+      if (trail(...planetPoint(pt.x, pt.z)) > 0.49) continue;
+      plant(x > 0 ? "bluebells" : "daisies", pt, 1.3 - 0.24 * k);
+      tuft(offset(pt, 0.21, 0.85), 1.14);
+      tuft(offset(pt, 0.42, 2.33), 0.86);
     }
-    for (let o = 0; o < 6; o++)
-      n(
-        "lily",
-        offset(r, r.r - 0.67 - t() * 1.14, t() * 6.28),
-        t() * 0.51 + 0.61,
-      );
   }
-  for (let r = 0; r < 3840; r++) {
-    let o = {
-      x: (t() - 0.5) * circumference,
-      z: Math.asin(t() * 2 - 1) * planetRadius,
-    };
+
+  // Pack just the visible plants into one draw call per species. A sphere
+  // bounding all instances would include the far side of the planet.
+  const batches = [];
+  for (const [kind, matrices] of beds) {
+    const { geometry, material } = model(kind);
+    const mesh = new InstancedMesh(geometry, material, matrices.length / 16);
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    globe.add(mesh);
+    batches.push({ mesh, data: Float32Array.from(matrices) });
+  }
+  const projection = new Matrix4(),
+    frustum = new Frustum(),
+    ray = new Vector3(),
+    position = new Vector3();
+  let focus, zoom, width;
+  return (camera, point) => {
     if (
-      lakes.some(
-        (c) => Math.abs(c.z - o.z) < c.r + 1 && distance(c, o) < c.r + 0.53,
-      ) ||
-      distance(
-        {
-          x: 0,
-          z: 0,
-        },
-        o,
-      ) < 2.5
+      focus &&
+      distance(focus, point) < 0.9 &&
+      Math.abs(focus.heading - point.heading) < 0.028 &&
+      Math.abs(camera.top - zoom) < 0.65 &&
+      Math.abs(camera.right - width) < 0.74
     )
-      continue;
-    let a = Math.abs(o.z) > 44 || (Math.abs(o.x) > 63 && o.z < -10);
-    const i = a ? "scree" : r % 9 === 1 ? "bloom" : "tuft";
-    if ((n(i, o, t() * 0.68 + 0.47), !a && r % 5 === 0))
-      for (let c = 0; c < 4; c++)
-        n("tuft", offset(o, 0.41 + t() * 0.57, t() * 6.28), t() * 0.64 + 0.39);
-  }
-  for (const { kind: r, points: o } of s.values()) {
-    const a = model(r),
-      i = new InstancedMesh(a.geometry, a.material, o.length),
-      c = new Object3D();
-    o.forEach((d, u) => {
-      place(c, d, r === "lily" ? 0.024 : -0.025, d.rot);
-      c.scale.setScalar(d.s);
-      c.updateMatrix();
-      i.setMatrixAt(u, c.matrix);
-    });
-    i.receiveShadow = true;
-    i.computeBoundingSphere();
-    i.matrixAutoUpdate = false;
-    e.add(i);
-  }
+      return;
+    focus = { x: point.x, z: point.z, heading: point.heading };
+    zoom = camera.top;
+    width = camera.right;
+    projection
+      .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      .multiply(globe.matrixWorld);
+    frustum.setFromProjectionMatrix(projection);
+    ray
+      .setFromMatrixColumn(camera.matrixWorld, 2)
+      .applyQuaternion(globe.quaternion.clone().invert());
+    for (const { mesh, data } of batches) {
+      const attr = mesh.instanceMatrix;
+      let count = 0;
+      for (let i = 0; i < data.length; i += 16) {
+        position.fromArray(data, i + 12);
+        if (position.dot(ray) < -1.7) continue;
+        // Check the four screen edges, allowing for camera easing and plant height.
+        let show = true;
+        for (let j = 0; j < 4; j++)
+          if (frustum.planes[j].distanceToPoint(position) < -3.25) {
+            show = false;
+            break;
+          }
+        if (!show) continue;
+        for (let j = 0; j < 16; j++) attr.array[count++] = data[i + j];
+      }
+      mesh.count = count / 16;
+      mesh.visible = count > 0;
+      if (count) {
+        attr.clearUpdateRanges();
+        attr.addUpdateRange(0, count);
+        attr.needsUpdate = true;
+      }
+    }
+  };
 }
 export { heightAt, orient, place, onSurface, makeTerrain, plantGround };

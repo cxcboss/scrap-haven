@@ -1,5 +1,6 @@
 import { Group, InstancedMesh, Matrix4, Object3D, Vector3 } from "./engine.js";
 import { model } from "./models.js";
+import { modelMaterial } from "./mesh-kit.js";
 import { offset } from "./planet.js";
 import { place, onSurface } from "./terrain.js";
 
@@ -10,7 +11,8 @@ export class Fence extends Group {
     super();
     const post = model("fencePost"),
       rail = model("fenceRail");
-    this.surface = post.material.clone();
+    // Keep the illuminated rails on a built fence. Previews use the placement tint.
+    this.surface = preview ? post.material.clone() : modelMaterial();
     this.posts = new InstancedMesh(post.geometry, this.surface, 64);
     this.rails = new InstancedMesh(rail.geometry, this.surface, 64);
     this.add(this.posts, this.rails);

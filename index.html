@@ -7,8 +7,19 @@
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
     <meta name="theme-color" content="#251d46" />
-    <title>废星收容所 · Scrap Haven 0.3.0</title>
+    <title>废星收容所 · Scrap Haven 0.3.1</title>
     <link rel="icon" href="./icon.svg" />
+    <script type="importmap">
+      {
+        "imports": {
+          "./src/field-models.js": "./src/field-models.js?v=0.3.1",
+          "./src/fences.js": "./src/fences.js?v=0.3.1",
+          "./src/models.js": "./src/models.js?v=0.3.1",
+          "./src/terrain.js": "./src/terrain.js?v=0.3.1",
+          "./src/view.js": "./src/view.js?v=0.3.1"
+        }
+      }
+    </script>
     <script type="module" crossorigin src="./src/main.js"></script>
     <link
       rel="modulepreload"
@@ -33,7 +44,7 @@
         color: #ffe8aa;
       "
     >
-      <img src="./icon.svg" width="86" height="86" /><br />Scrap Haven · 0.3.0
+      <img src="./icon.svg" width="86" height="86" /><br />Scrap Haven · 0.3.1
     </div>
     <div id="ui"></div>
   </body>
