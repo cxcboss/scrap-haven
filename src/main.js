@@ -61,7 +61,7 @@ let options = {
   en: !navigator.language.startsWith("zh"),
 };
 try {
-  Object.assign(options, JSON.parse(readStore("opts")));
+  Object.assign(options, JSON.parse(readStore("v3-opts")));
 } catch {}
 const sound = new Sound(options),
   tr = (e, t) => (options.en ? t : e),
@@ -89,7 +89,7 @@ let game,
   ui,
   dirty = true;
 try {
-  game = createGame(readStore("v3") ?? readStore("v2"), feedback);
+  game = createGame(readStore("v3"), feedback);
 } catch {
   game = createGame(null, feedback);
 }
@@ -1464,7 +1464,7 @@ function dispatch(e) {
     if (e.startsWith("toggle-")) {
       const t = e.slice(7);
       options[t] = !options[t];
-      writeStore("opts", JSON.stringify(options));
+      writeStore("v3-opts", JSON.stringify(options));
       showPause();
       return;
     }
@@ -1478,7 +1478,7 @@ function dispatch(e) {
           )[0];
       game.assign(s ? n : t, s ? t : n);
       options.assigned = true;
-      writeStore("opts", JSON.stringify(options));
+      writeStore("v3-opts", JSON.stringify(options));
       showCrew();
       return;
     }
@@ -1568,7 +1568,7 @@ function dispatch(e) {
         break;
       case "language":
         options.en = !options.en;
-        writeStore("opts", JSON.stringify(options));
+        writeStore("v3-opts", JSON.stringify(options));
         D0 = "";
         O0 = 0;
         renderHUD();
@@ -1590,7 +1590,6 @@ function dispatch(e) {
         );
         break;
       case "erase":
-        // Keep the original v0.2 save intact even after starting a new v0.3 game.
         if (!writeStore("v3", createGame().snapshot()))
           return notice(tr("存档写入失败", "Cannot write save"));
         erasing = true;

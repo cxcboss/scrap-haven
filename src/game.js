@@ -498,59 +498,15 @@ function createGame(saved, onEvent = () => {}) {
     });
   }
   if (saved) {
-    let f = JSON.parse(saved);
-    piles.splice(0, piles.length, ...f.piles);
-    Object.assign(game, f, {
-      piles: piles,
-    });
-    Object.assign(player, f.player);
-    game.player = player;
+    const state = JSON.parse(saved);
+    piles.splice(0, piles.length, ...state.piles);
+    Object.assign(player, state.player);
+    Object.assign(game, state, { piles, player });
     for (let l of game.loot) delete l.pull;
     for (let l of piles) l.remaining = 0;
     for (let l of game.loot) piles[l.pile].remaining++;
     for (let l of game.crew) l.target = null;
     refreshFormation();
-    if (!f.version) {
-      // Preserve partial deposits, resident jobs and completed missions from v0.2.
-      for (const pile of piles) {
-        pile.type = pile.id % 5;
-        pile.count = 11;
-        pile.s = [0.84, 1, 1.14][pile.id % 3];
-        pile.r = 1.48 * pile.s;
-      }
-      game.nextEncounter = game.time + 19;
-      game.xp = game.collected + game.kills * 7;
-      const walls = game.buildings.filter((b) => b.kind === "wall");
-      game.buildings = game.buildings.filter((b) => b.kind !== "wall");
-      for (const wall of walls) {
-        const circle = { ...wall, r: fenceRadius(wall.level) };
-        const atHome = home() && { ...circle, x: home().x, z: home().z };
-        if (atHome && canEnclose(atHome, game.buildings))
-          game.buildings.push(atHome);
-        else if (canEnclose(circle, game.buildings))
-          game.buildings.push(circle);
-        else {
-          game.metal += plans.wall.cost[0];
-          for (let level = 1; level < wall.level; level++) {
-            const [metal, cores] = upgradeCost({ ...wall, level });
-            game.metal += metal;
-            game.cores += cores;
-          }
-        }
-      }
-    }
-    // Never grow the new groves through an existing settlement.
-    for (let index = decor.length - 1; index >= 0; index--) {
-      const item = decor[index];
-      if (
-        game.buildings.some(
-          (b) => b.kind !== "wall" && distance(item, b) < b.r + item.r,
-        )
-      ) {
-        decor.splice(index, 1);
-        if (item.r) solids.splice(solids.indexOf(item), 1);
-      }
-    }
   } else {
     const f = rng(441);
     for (let l of zones.slice(1)) {

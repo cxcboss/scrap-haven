@@ -324,36 +324,21 @@ test("two, three and six wheels can be deployed, driven, switched and saved", ()
   assert.ok(g.gear.bike && g.gear.trike && g.gear.car);
 });
 
-test("v0.2 deposits and existing progress load without duplicating items", () => {
-  const initial = colony();
-  const legacy = JSON.parse(initial.snapshot());
-  delete legacy.version;
-  delete legacy.bag;
-  delete legacy.sandbox;
-  delete legacy.teams;
-  legacy.piles = [{ id: 0, kind: "heap", r: 1.49, x: 4.8, z: -2.5, rot: 0 }];
-  legacy.loot = legacy.loot.slice(0, 5);
-  legacy.buildings.push({
-    kind: "wall",
-    id: 9001,
-    x: 0,
-    z: 4,
-    level: 2,
-    armor: 54,
-    r: 1.155,
-    rot: 0,
-    cool: 1,
-    age: 8,
-  });
-  const g = createGame(JSON.stringify(legacy));
-  assert.equal(g.version, 3);
-  assert.equal(g.piles[0].remaining, 5);
-  assert.equal(g.piles[0].count, 11);
-  assert.equal(g.buildings.at(-1).r, 7.7);
-  assert.equal(g.metal, initial.metal);
-  assert.ok(g.sandbox);
-  assert.deepEqual(g.bag, []);
-  g.tick(0.2);
+test("new games start in test mode and retain the player's settings and ring on reload", () => {
+  const game = colony();
+  assert.equal(game.sandbox, true);
+  const { x, z } = game.home();
+  assert.ok(game.build({ kind: "wall", x, z, rot: 0 }));
+  const fence = game.buildings.at(-1);
+  assert.ok(game.upgrade(fence));
+  game.sandbox = false;
+  const restored = createGame(game.snapshot());
+  assert.equal(restored.sandbox, false);
+  assert.deepEqual(restored.buildings, game.buildings);
+  assert.equal(restored.buildings.at(-1).r, fenceRadius(2));
+  assert.deepEqual(restored.piles, game.piles);
+  assert.deepEqual(restored.decor, game.decor);
+  assert.equal(restored.metal, game.metal);
 });
 
 test("the workbench builds each vehicle once, without a second garage charge", () => {
