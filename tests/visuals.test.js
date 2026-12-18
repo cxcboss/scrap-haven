@@ -75,6 +75,9 @@ test("a sculpted ring shares outward-facing normals across its seam", () => {
 
 test("assembled meshes are indexed, finite and reused across instances", () => {
   const names = [
+    ..."captain mortar lancer bulwark welder blackBox capsule lander".split(
+      " ",
+    ),
     ..."pilotHead ponytail scarf jacket upper fore thigh shin shoe".split(" "),
     ..."blade maul gun buckshot arc rail bolt laser magnet".split(" "),
     ..."bike trike roadWheel rover wheel".split(" "),

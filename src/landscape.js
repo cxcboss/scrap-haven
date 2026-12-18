@@ -103,8 +103,8 @@ export function ridgeWeight(x, y) {
 }
 
 const meadows = [
-  [115, 177, 94],
-  [217, 146, 75],
+  [95, 175, 111],
+  [225, 152, 75],
   [133, 110, 181],
   [170, 103, 84],
   [140, 178, 196],
@@ -147,10 +147,10 @@ export function paintSample(x, y, z, latitude, color, mask, index) {
     sum += w;
   }
   const lush = smooth(green / sum / 45 - red / sum / 45 + 0.025);
-  const variation = island * 0.72 + clumps * 0.46 + mottling * 0.21;
+  const variation = island * 0.82 + clumps * 0.46 + mottling * 0.21;
   const warmth = smooth(0.54 + variation * 0.84);
   const light = variation * 10 + grain * 4.6;
-  let r = red / sum + light + lush * mix(-20, 21, warmth);
+  let r = red / sum + light + lush * mix(-22, 32, warmth);
   let g = green / sum + light + lush * mix(-13, 12, warmth);
   let b = blue / sum + light + lush * mix(17, -16, warmth);
   const rim = ridge(x, z);

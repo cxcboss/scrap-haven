@@ -7,7 +7,7 @@ import {
   weapons,
   vehicleTypes,
 } from "../src/equipment.js";
-import { offset, distance, lakes } from "../src/planet.js";
+import { offset, distance, lakes, nearest, bearing } from "../src/planet.js";
 import { fenceArmor, fenceRadius } from "../src/buildings.js";
 import { generateWorld, scatterLoot, clearings } from "../src/world.js";
 import { heightAt } from "../src/terrain.js";
@@ -17,6 +17,7 @@ import { objective } from "../src/objectives.js";
 
 function fresh() {
   const game = createGame();
+  game.sandbox = true;
   game.nextEncounter = 1e6;
   game.enemies = [];
   return game;
@@ -292,12 +293,12 @@ test("early escorts keep fighting after the fridge, job changes and reinforcemen
 
 test("random patrols arrive without a raid and are bounded", () => {
   const g = createGame();
-  g.tick(18);
+  g.tick(23);
   assert.equal(g.enemies.filter((e) => e.roaming).length, 0);
   g.tick(1.12, 1, 0);
   assert.ok(g.enemies.filter((e) => e.roaming).length >= 3);
   for (let i = 0; i < 6; i++) g.encounter();
-  assert.equal(g.enemies.filter((e) => e.roaming).length, 14);
+  assert.equal(g.enemies.filter((e) => e.roaming).length, 18);
   assert.equal(g.raid, null);
 });
 
@@ -324,8 +325,9 @@ test("two, three and six wheels can be deployed, driven, switched and saved", ()
   assert.ok(g.gear.bike && g.gear.trike && g.gear.car);
 });
 
-test("new games start in test mode and retain the player's settings and ring on reload", () => {
+test("test mode is opt-in and saves retain the ring and current setting", () => {
   const game = colony();
+  assert.equal(createGame().sandbox, false);
   assert.equal(game.sandbox, true);
   const { x, z } = game.home();
   assert.ok(game.build({ kind: "wall", x, z, rot: 0 }));
@@ -379,7 +381,7 @@ test("a save during a suction burst keeps uncollected items available exactly on
   assert.ok(resumed.piles[0].empty);
 });
 
-test("the first raid spawns eight attackers, resolves and awards victory", () => {
+test("three formations resolve and award a first defense victory", () => {
   const g = colony(),
     h = g.home();
   assert.ok(g.build({ kind: "wall", x: h.x, z: h.z, rot: 0 }));
@@ -389,11 +391,26 @@ test("the first raid spawns eight attackers, resolves and awards victory", () =>
   g.equip("arc", 1);
   g.equip("arc", 2);
   assert.ok(g.call(h, true));
-  assert.equal(g.raid.total, 8);
+  assert.equal(g.raid.total, 23);
+  assert.deepEqual(
+    g.raid.groups.map((g) => g.length),
+    [6, 8, 9],
+  );
   assert.equal(g.encounter(), false);
-  g.tick(30);
+  for (let i = 0; i < 600 && g.raid; i++) {
+    const e = nearest(g.player, g.enemies);
+    if (!e) {
+      g.tick(0.1);
+      continue;
+    }
+    const d = distance(g.player, e);
+    const a = bearing(g.player, e) - g.player.heading + (d < 5.8 ? 1.72 : 0);
+    if (d < 4.6 || g.energy === 100) g.pulse();
+    if (d < 3.3) g.dash(Math.sin(a), Math.cos(a));
+    g.tick(0.1, Math.sin(a), Math.cos(a));
+  }
   assert.equal(g.raid, null);
   assert.equal(g.won, 1);
-  assert.equal(g.kills, 8);
+  assert.equal(g.kills, 23);
   assert.equal(g.enemies.length, 0);
 });

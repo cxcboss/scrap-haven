@@ -1,9 +1,13 @@
+import { Signals, radar } from "./signals.js";
+import { relics, optionsFor } from "./relics.js";
+import { troops, linkedGuards, captains } from "./army.js";
 import {
   capacity,
   baseCapacity,
   packValue,
   vehicleTypes,
   weapons,
+  xpCosts,
 } from "./equipment.js";
 import { loadoutPanels } from "./loadout.js";
 import { Impacts } from "./impact.js";
@@ -37,6 +41,8 @@ import {
 } from "./buildings.js";
 import { createGame } from "./game.js";
 const impacts = new Impacts();
+const signals = new Signals();
+let hitStop = 0;
 const byId = (e) => document.getElementById(e),
   canvas = byId("world"),
   interfaceRoot = byId("ui"),
@@ -61,7 +67,7 @@ let options = {
   en: !navigator.language.startsWith("zh"),
 };
 try {
-  Object.assign(options, JSON.parse(readStore("v3-opts")));
+  Object.assign(options, JSON.parse(readStore("v4-opts")));
 } catch {}
 const sound = new Sound(options),
   tr = (e, t) => (options.en ? t : e),
@@ -89,7 +95,7 @@ let game,
   ui,
   dirty = true;
 try {
-  game = createGame(readStore("v3"), feedback);
+  game = createGame(readStore("v4"), feedback);
 } catch {
   game = createGame(null, feedback);
 }
@@ -106,17 +112,25 @@ try {
     e
   );
 }
-const save = () => writeStore("v3", game.snapshot()),
-  movie = new Cinematic(view, sound, tr, () => {
-    game.storySeen = true;
-    game.ending = false;
-    interfaceRoot.hidden = false;
-    stopInput();
-    dirty = true;
-    lastFrame = performance.now();
-    view.ready = false;
-    save();
-  });
+const save = () => writeStore("v4", game.snapshot()),
+  movie = new Cinematic(
+    view,
+    sound,
+    tr,
+    () => {
+      const returned = game.ending;
+      game.storySeen = true;
+      game.ending = false;
+      interfaceRoot.hidden = false;
+      stopInput();
+      dirty = true;
+      lastFrame = performance.now();
+      view.ready = false;
+      save();
+      if (returned) showLog();
+    },
+    game,
+  );
 function playStory(e = false) {
   closePanel();
   interfaceRoot.hidden = true;
@@ -127,8 +141,8 @@ overlay.id = "feedback";
 const ctx = overlay.getContext("2d");
 function resize() {
   view.resize();
-  overlay.width = canvas.width;
-  overlay.height = canvas.height;
+  overlay.width = Math.round(canvas.width / view.resolution);
+  overlay.height = Math.round(canvas.height / view.resolution);
   ctx.setTransform(
     overlay.width / innerWidth,
     0,
@@ -157,11 +171,14 @@ function renderHUD() {
  <div id="counts">${counter("metal", 0)}${counter("core", 0)}${counter("coins", 0)}${counter("food", 0)}</div>
  <button id="test-flag" class="slab" data-act="pause"></button><div id="space"></div>${roundButton("map", "M", "map", "lime", tr("地图", "Map"))}${roundButton("pause", "Esc", "pause", "", tr("暂停", "Pause"))}</div>
  <button id="mission" class="row" data-act="goal"></button>
- <div id="clock"><div><span id="suns"><i></i><i></i></span><b></b></div><span id="weather"></span></div>
+ <div id="field-state"></div>
+ <div id="combo" hidden></div><div id="raid-meter" hidden></div>
+ <button data-act="mods" id="mod-alert" hidden></button>
+ <div id="clock"><strong id="sector"></strong><div><span id="suns"><i></i><i></i></span><b></b></div><span id="weather"></span></div>
  <div id="cabin" hidden></div><div id="hint"></div><div id="notice" hidden></div><div id="zone" hidden></div>
  <div id="ms"></div>
  <div id="arrow">${icon("go")}<span></span></div>
- <div id="intro">${icon("finger")}<span></span></div><div id="stick" hidden><div></div></div>
+ <div id="intro" hidden><span></span></div><div id="stick" hidden><div></div></div>
  <div id="controls" class="desktop"><strong>WASD</strong> ${tr("移动　/　鼠标点地或拖动", "Move　/　Click or drag")}</div>
  <div id="left">
  <button id="bag" class="round gold" data-act="bag" aria-label="${tr("背包", "Pack")}">${icon("bag")}<span id="load"></span>${keycap("I")}</button>
@@ -169,17 +186,40 @@ function renderHUD() {
  <button id="garage" class="round sea" data-act="garage" aria-label="${tr("车库", "Garage")}">${icon("garage")}<span>${tr("车库", "Garage")}</span>${keycap("V")}</button>
  ${roundButton("workers", "C", "crew", "lime", tr("小队", "Squad"))}
  ${roundButton("return", "H", "home", "", tr("回家", "Recall"))}</div>
- <div id="actions">${roundButton("build", "B", "hammer", "gold", tr("建造", "Build"))}${roundButton("blast", "Space", "pulse", "sea", tr("吸力爆发", "Vacuum burst"))}</div>
+ <div id="actions">${roundButton("skill", "J", game.weapon, "violet", tr("战技", "Skill"))}${roundButton("dash", "Shift", "dash", "dash", tr("冲刺闪避", "Dash"))}${roundButton("build", "B", "hammer", "gold", tr("建造", "Build"))}${roundButton("blast", "Space", "pulse", "sea", tr("脉冲爆发", "Vacuum burst"))}</div>
  <div id="plan" hidden></div>
  <div id="veil" hidden><section class="panel"><div id="title" class="action gold"></div>${roundButton("exit", "Esc", "close", "red", tr("关闭", "Close"))}<div id="panelBody"></div></section></div>`;
   interfaceRoot.prepend(overlay);
+  byId("map").insertAdjacentHTML(
+    "afterbegin",
+    '<canvas width="160" height="160" id="scope"></canvas>',
+  );
+  byId("skill").insertAdjacentHTML(
+    "beforeend",
+    '<span class="caption"></span>',
+  );
+  byId("dash").insertAdjacentHTML(
+    "beforeend",
+    '<span class="caption">' +
+      tr("冲刺", "Dash") +
+      '</span><span id="cells"><i></i><i></i></span>',
+  );
+  byId("dash").title = tr(
+    "快速穿过敌阵，闪避伤害并反击",
+    "Dash through a hit to counter",
+  );
+  byId("blast").insertAdjacentHTML(
+    "beforeend",
+    '<span id="power-ring"></span>',
+  );
+  byId("vital").insertAdjacentHTML("beforeend", '<div id="xpbar"></div>');
   byId("build").insertAdjacentHTML(
     "beforeend",
     '<span class="caption">' + tr("建造", "Build") + "</span>",
   );
   byId("blast").insertAdjacentHTML(
     "beforeend",
-    '<span class="caption">' + tr("强吸", "Burst") + "</span>",
+    '<span class="caption">' + tr("脉冲", "Pulse") + "</span>",
   );
   byId("workers").insertAdjacentHTML("beforeend", "<span></span>");
   byId("blast").insertAdjacentHTML(
@@ -191,7 +231,7 @@ function renderHUD() {
     "吸走周围废品，震飞敌人",
     "Collect scrap & repel enemies",
   );
-  byId("return").title = tr("返回小屋", "Return to haven");
+  byId("return").title = tr("返回营地", "Return to haven");
   byId("build").title = tr("自由搭建", "Build anywhere");
   dirty = true;
 }
@@ -249,7 +289,75 @@ function feedback(e, t, s) {
         r: u,
         c: d,
       });
+  if (r) signals.add(e, t, s);
   switch (((dirty = true), e)) {
+    case "target":
+      sound.play("snap", -9);
+      break;
+    case "dash":
+      o("vac", -4);
+      sound.punch("dash");
+      i(0x8affff, 13, 3);
+      break;
+    case "wake":
+      i(0x72fff5, 3, 1.67);
+      break;
+    case "guard":
+      o("clank", -12);
+      break;
+    case "parry":
+      a(0.32);
+      sound.punch("parry");
+      hitStop = 0.071;
+      floatText(player, tr("完美闪避", "PERFECT"), "#97ffea", 0.6);
+      break;
+    case "absorb":
+      o("hatch", -5);
+      floatText(player, tr("格挡", "BLOCK"), "#97ffea");
+      break;
+    case "mend":
+      floatText(s, "+", "#86ffc1", 0.11);
+      break;
+    case "wind":
+      o("motor", -12);
+      break;
+    case "mortar":
+      sound.punch("mortar");
+      break;
+    case "charged":
+      sound.punch("parry");
+      floatText(player, tr("过载就绪", "OVERDRIVE"), "#ffeb85", 0.63);
+      break;
+    case "nova":
+      sound.punch("nova");
+      a(0.57);
+      hitStop = 0.064;
+      i(0x86ffed, 42, 8.5);
+      break;
+    case "formation":
+      sound.play("hatch", -7);
+      break;
+    case "cache":
+      i(0x72fff5, 36, 4.63);
+      sound.play("win", -7);
+      c("#6cf6ff", 3.2);
+      notice(
+        tr(
+          "回收黑匣子 · 金属 +12  能量芯 +2  金币 +15",
+          "Black box · +12 scrap  +2 cores  +15 G",
+        ),
+        2.4,
+      );
+      break;
+    case "installed":
+      sound.play("build", -4);
+      notice(tr("改装完成 · ", "Installed · ") + tr(...relics[s]));
+      break;
+    case "skill":
+      sound.punch("parry");
+      a(0.27);
+      floatText(player, tr(...weapons[s].skill), weapons[s].color, 0.62);
+      break;
     case "strike":
       if (r) {
         impacts.add(t, s);
@@ -275,7 +383,7 @@ function feedback(e, t, s) {
       if (s.cores) floatText(player, "◆ +" + s.cores, "#79ffed", 0.8);
       break;
     case "ambush":
-      banner(tr("遭遇敌群 × ", "Ambush × ") + s);
+      banner(tr("追击小队  × ", "Hunter squad  × ") + s);
       sound.play("alert", -10);
       break;
     case "coin":
@@ -307,7 +415,7 @@ function feedback(e, t, s) {
       for (let u of [numbers, ripples, transfers, pickups]) u.length = 0;
       break;
     case "rest":
-      sound.play("creature", -6);
+      sound.play("hatch", -8);
       notice(tr("休息了 2 小时 · 体力回满", "Rested 2 hours · HP full"));
       break;
     case "motor":
@@ -380,7 +488,10 @@ function feedback(e, t, s) {
       game.fridge &&
         !game.fridge.landed &&
         notice(
-          tr("有个冰箱从天上掉下来了！", "A fridge is falling from the sky!"),
+          tr(
+            "信标已上线，求救舱正在着陆！",
+            "Beacon online. Escape pod inbound!",
+          ),
           1.45,
         );
       break;
@@ -391,9 +502,19 @@ function feedback(e, t, s) {
       c("#fff792", 2.3);
       break;
     case "crew":
-      o("creature");
+      o("win", -10);
       i(8711494, 42, 6);
       notice(tr("救出 7 位居民 · 护卫已随行", "7 rescued · Escorts deployed"));
+      break;
+    case "reinforce":
+      o("hatch", -3);
+      c("#df97ff", 3.4);
+      floatText(
+        player,
+        tr("击破紫线护卫", "Break guard links"),
+        "#f3c1ff",
+        0.48,
+      );
       break;
     case "siege":
       sound.play("alert", -2);
@@ -402,8 +523,8 @@ function feedback(e, t, s) {
     case "alarm":
       banner(
         game.raid.final
-          ? tr("发射倒计时 · 守住小屋", "Launch sequence · Defend home")
-          : tr("兽群来袭！", "Beasts incoming!"),
+          ? tr("发射倒计时 · 守住营地", "Launch sequence · Defend home")
+          : tr("信号暴露，拦截追兵！", "Signal detected! Defend the camp!"),
       );
       sound.play("alert", -6);
       break;
@@ -411,12 +532,26 @@ function feedback(e, t, s) {
       o("fire", t === player ? -5 : -10);
       break;
     case "laser":
-      o("enemy", -9);
+      o("fire", -14);
       break;
     case "hit":
-      o("clank", -6);
-      i(16744504, 7, 3.67);
-      r && floatText(t, s, "#fff8cd", t.boss ? 1.13 : 0);
+      o("clank", -12);
+      i(16744504, 4, 3.67);
+      if (r) {
+        sound.punch(t.heavy ? "heavy" : "hit");
+        if (t.heavy) {
+          a(0.34);
+          hitStop = Math.max(hitStop, 0.049);
+        } else if (t.hp <= 0) {
+          hitStop = Math.max(hitStop, 0.027);
+        }
+        floatText(
+          t,
+          t.heavy ? "✦ " + s : s,
+          t.heavy ? "#78fff0" : "#fff8cd",
+          t.boss ? 1.13 : 0,
+        );
+      }
       break;
     case "block":
       o("clank");
@@ -430,13 +565,14 @@ function feedback(e, t, s) {
       break;
     case "pop":
     case "crash":
-      o("crash", e === "pop" ? -6 : -2);
-      a(e === "pop" ? 0.276 : 0.751);
+      o("crash", e === "pop" ? -13 : -5);
+      a(e === "pop" ? 0.17 : 0.6);
       i(16738855, e === "pop" ? 19 : 54, 6);
       c("#ffb15c", 2.17);
       break;
     case "hurt":
-      o("hurt", -3);
+      sound.punch("heavy");
+      o("hurt", -13);
       a(0.52);
       floatText(player, "−" + s, "#ff8271", 1.34);
       byId("damage").style.opacity = "1";
@@ -444,13 +580,15 @@ function feedback(e, t, s) {
       break;
     case "revive":
       view.ready = false;
-      notice(tr("紧急回收 · 已恢复体力", "Emergency recall · HP restored"));
+      notice(
+        tr("遭到击倒 · 紧急撤离，损失少量金属", "Downed · Recovered at camp"),
+      );
       break;
     case "fail":
       banner(tr("护盾破裂 · 可再挑战", "Shield down · Try again"));
       notice(
         tr(
-          "升级小屋、增建炮塔，再来一局",
+          "升级营地、增建炮塔，再来一局",
           "Upgrade the haven or build more turrets",
         ),
         3.2,
@@ -460,7 +598,7 @@ function feedback(e, t, s) {
       sound.play("win", -3);
       banner(
         s
-          ? tr("守住了！ +1 能量芯", "Safe! +1 core")
+          ? tr("信号已送达 · 回营修复通讯器", "Signal sent · Repair the radio")
           : tr("守住了！ +3 能量芯", "Safe! +3 cores"),
       );
       break;
@@ -501,7 +639,7 @@ function feedback(e, t, s) {
       r && floatText(t, "+1", "#ff9484");
       break;
     case "eat":
-      o("creature", -8);
+      o("grab", -10);
       floatText(player, "+29", "#a6ff71", 1);
       break;
     case "drop":
@@ -540,45 +678,24 @@ function drawOverlay(e) {
     ctx.fillStyle = u;
     ctx.fillRect(a - c / 2, i, c * clamp(d, 0, 1), 4);
   };
-  for (const a of game.hazards) {
-    const i = view.screen(a.x, a.z, 0.03),
-      c = view.px * a.r;
-    if (!i.visible) continue;
-    ctx.lineWidth = 2.4;
-    ctx.strokeStyle = "#ffe6b2";
-    ctx.fillStyle = "#f144524f";
-    ctx.beginPath();
-    ctx.ellipse(i.x, i.y, c, c * 0.656, 0, 0, 6.29);
-    ctx.fill();
-    ctx.stroke();
-    const d = 1 - a.time / a.lifetime;
-    ctx.beginPath();
-    ctx.fillStyle = "#ff2d39aa";
-    ctx.ellipse(i.x, i.y, c * d, c * d * 0.656, 0, 0, 6.29);
-    ctx.fill();
-  }
-  for (let a of game.enemies) {
-    const i = view.screen(a.x, a.z, a.boss ? 4.93 : 2.13);
+  if (!placement) signals.draw(ctx, view, game, e, tr);
+  for (const u of game.enemies) {
+    if (Math.abs(u.z - player.z) > 30) continue;
+    const pt = view.screen(
+      u.x,
+      u.z,
+      u.boss ? 4.93 : u.kind === "captain" ? 3.21 : 2.28,
+    );
     if (
-      !(
-        !i.visible ||
-        i.x < -50 ||
-        i.x > view.w + 50 ||
-        i.y < -20 ||
-        i.y > view.h + 100
-      ) &&
-      (t(i.x, i.y, a.boss ? 76 : 36, a.hp / a.max, "#ff4d59"), a.charge > 0)
+      pt.visible &&
+      pt.x > -20 &&
+      pt.x < view.w + 20 &&
+      pt.y > 0 &&
+      pt.y < view.h
     ) {
-      ctx.beginPath();
-      ctx.lineWidth = a.boss ? 4 : 2;
-      ctx.setLineDash([7, 6]);
-      ctx.strokeStyle = "#ff3c47bb";
-      const c = view.screen(a.x, a.z, 1),
-        d = view.screen(a.lock.x, a.lock.z, 0.7);
-      ctx.moveTo(c.x, c.y);
-      ctx.lineTo(d.x, d.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      if (!u.boss && u.hp === u.max && !u.charge && !u.wave && !u.roaming)
+        continue;
+      t(pt.x, pt.y, u.boss ? 78 : 31, u.hp / u.max, troops[u.kind].tint);
     }
   }
   for (const a of game.buildings)
@@ -591,7 +708,7 @@ function drawOverlay(e) {
     let a = game.home(),
       i = view.screen(a.x, a.z, 4.62);
     i.visible &&
-      t(i.x, i.y, 85, game.raid.shield / (85 + a.level * 22), "#6bfcff");
+      t(i.x, i.y, 85, game.raid.shield / (115 + a.level * 36), "#6bfcff");
   }
   for (const a of [numbers, ripples, transfers])
     for (let i = a.length - 1; i >= 0; i--) {
@@ -662,12 +779,18 @@ function drawOverlay(e) {
     return;
   let s = game.marker,
     n = objective(game);
-  if (n === "defend" || n === "start") return;
+  if (
+    n === "defend" ||
+    n === "start" ||
+    (game.combat && game.aim && n !== "boss")
+  )
+    return;
   const r = view.screen(
     s.x,
     s.z,
     ({
       crew: 3.87,
+      cache: 3.21,
       collect: 2.62,
       radio: 7.1,
       launch: 8.8,
@@ -686,7 +809,8 @@ function drawOverlay(e) {
   )
     return;
   const o = {
-    collect: tr("吸取垃圾", "Vacuum"),
+    collect: tr("回收废料", "Salvage"),
+    cache: tr("黑匣子", "Black box"),
     crew: tr("救出居民", "Rescue"),
     radio: tr("屋内制造", "Workshop"),
     boss: tr("夺取引擎", "Engine"),
@@ -726,11 +850,18 @@ function bubble(e, t, s, n, r) {
 }
 function missionText() {
   const e = game.raid;
-  if (game.inside) return tr("小屋 · 制造装备", "Haven · Craft gear");
+  if (game.inside) return tr("营地 · 制造装备", "Haven · Craft gear");
+  if (e && distance(player, game.home()) > 14)
+    return (
+      tr("点此回防", "Recall now") +
+      " <b>" +
+      Math.round(distance(player, game.home())) +
+      " m</b>"
+    );
   const t =
     !game.home() || !game.buildings.some((s) => s.kind === "tower") ? 12 : 3;
   return e
-    ? tr("守住小屋", "Defend") +
+    ? tr("守住营地", "Defend") +
         " <b>" +
         Math.max(
           0,
@@ -743,18 +874,19 @@ function missionText() {
         recycle: tr("打开背包拆解废品", "Recycle your scrap"),
         pin: tr("取消标记", "Clear route"),
         collect:
-          tr("清理垃圾堆", "Salvage") +
+          tr("回收金属", "Salvage") +
           " <b>" +
           (game.metal + packValue(game.bag)) +
           " / " +
           t +
           "</b>",
-        hut: tr("建一间太空小屋", "Build a haven"),
-        crew: tr("走近掉下的冰箱", "Find the fridge"),
-        tower: tr("建双管炮塔", "Build a turret"),
-        wall: tr("架设环形围栏", "Build a ring fence"),
-        start: tr("准备好，迎战兽群", "Start defense"),
-        radio: tr("回家造通讯器", "Craft a radio"),
+        hut: tr("建营地，接应幸存者", "Build a rescue camp"),
+        crew: tr("靠近求救舱救人", "Open the escape pod"),
+        cache: tr("入水打捞黑匣子", "Salvage a black box"),
+        tower: tr("建造防御炮塔", "Build a turret"),
+        wall: tr("围住营地", "Build a ring fence"),
+        start: tr("发出求救信号", "Send distress signal"),
+        radio: tr("回营修复通讯器", "Fix the radio"),
         boss:
           tr("击败首领夺引擎", "Engines") +
           " <b>" +
@@ -793,6 +925,86 @@ function interaction() {
 function refreshHUD() {
   const e = climate(game),
     t = objective(game);
+  if (!game.inside) radar(byId("scope"), game);
+  setText("sector", label(e.area));
+  byId("xpbar").style.setProperty(
+    "--xp",
+    game.sandbox || game.level === 6
+      ? "100%"
+      : Math.min(100, (100 * game.xp) / xpCosts[game.level]) + "%",
+  );
+  const hudFree = !placement && !game.inside;
+  const combo = byId("combo");
+  combo.hidden = !hudFree || game.combo < 2;
+  if (!combo.hidden) {
+    setText("combo", game.combo + tr(" 连破", " CHAIN"));
+    combo.style.setProperty(
+      "--chain",
+      ((game.comboUntil - game.time) / 3.35) * 100 + "%",
+    );
+  }
+  const meter = byId("raid-meter");
+  meter.hidden = !game.raid || !hudFree;
+  if (!meter.hidden) {
+    const raid = game.raid;
+    const left = raid.left
+      ? tr("下一批 ", "Next ") + Math.ceil(raid.next) + "s"
+      : tr("最后一批", "Final push");
+    const shield = Math.max(
+      0,
+      Math.ceil((100 * raid.shield) / (115 + game.home().level * 36)),
+    );
+    setText(
+      "raid-meter",
+      tr("营地 ", "Base ") +
+        shield +
+        "%   ·   " +
+        Math.max(1, raid.stage) +
+        "/" +
+        raid.groups.length +
+        "   ·   " +
+        left,
+    );
+    meter.style.setProperty("--armor", shield + "%");
+  }
+  const state = byId("field-state");
+  const stateLine = player.vantage
+    ? tr("高地  +32% 伤害", "Height  +32% DMG")
+    : player.water > 0.3
+      ? tr("潮汐  冲刺加速恢复", "Tide  Dash recharge")
+      : player.counter > 0
+        ? tr("反击就绪", "Counter ready")
+        : game.combat && !game.raid
+          ? tr("敌袭  ·  ", "Ambush  ·  ") +
+            game.enemies.filter((o) => o.roaming || distance(player, o) < 15)
+              .length
+          : game.mods.shield && !player.shieldWait
+            ? tr("潮汐护盾", "Tidal shield")
+            : "";
+  state.hidden = !hudFree || !stateLine || !!game.raid;
+  setText("field-state", stateLine);
+  byId("mod-alert").hidden = !game.shards || !hudFree;
+  setText(
+    "mod-alert",
+    tr("黑匣子改装", "Mod ready") + " ×" + game.shards + "  ›",
+  );
+  byId("dash").classList.toggle("spent", player.charges === 0);
+  for (const [index, cell] of [...byId("cells").children].entries()) {
+    cell.style.setProperty(
+      "--fill",
+      100 *
+        (index < player.charges
+          ? 1
+          : index === player.charges
+            ? player.recharge
+            : 0) +
+        "%",
+    );
+  }
+  byId("power-ring").style.setProperty("--charge", game.energy + "%");
+  byId("blast").classList.toggle("overload", game.energy >= 100);
+  byId("blast").querySelector(".caption").textContent =
+    game.energy >= 100 ? tr("过载", "Nova") : tr("脉冲", "Pulse");
   setText("metal", formatCount(game.metal));
   setText("core", formatCount(game.cores));
   setText("coins", game.sandbox ? "∞" : formatCount(game.coins));
@@ -803,8 +1015,18 @@ function refreshHUD() {
   );
   byId("test-flag").hidden = !game.sandbox;
   setText("test-flag", tr("测试 · XP ∞", "Test · XP ∞"));
+  const actionSkill = byId("skill"),
+    skill = weapons[game.weapon].skill;
+  actionSkill.hidden = !game.combat && !game.aim;
+  actionSkill.classList.toggle("ready", !player.skillCD && !!game.aim);
+  actionSkill.classList.toggle("wait", player.skillCD > 0);
+  actionSkill.querySelector(".caption").textContent = player.skillCD
+    ? Math.ceil(player.skillCD) + "s"
+    : tr(...skill);
   const armory = byId("armory");
   if (armory.dataset.id !== game.weapon) {
+    actionSkill.querySelector("svg").outerHTML = icon(game.weapon);
+    actionSkill.title = tr(...skill) + " · " + tr(...skill.slice(2));
     armory.dataset.id = game.weapon;
     armory.querySelector("svg").outerHTML = icon(game.weapon);
     armory.title = label(weapons[game.weapon]);
@@ -819,7 +1041,7 @@ function refreshHUD() {
   setText(
     "weather",
     game.inside
-      ? tr("太空小屋", "Haven")
+      ? tr("救援营地", "Haven")
       : (e.night ? tr("夜晚 · ", "Night · ") : "") +
           tr(
             ...{
@@ -853,13 +1075,14 @@ function refreshHUD() {
     "hot",
     game.crew.length > 0 && !options.assigned && !game.raid && game.won > 0,
   );
-  byId("intro").hidden = game.moved || !!placement || !!modal || !!game.inside;
+  byId("intro").hidden = true;
   byId("intro").querySelector("span").textContent = matchMedia(
     "(pointer:coarse)",
   ).matches
     ? tr("拖动走近垃圾堆，自动吸取", "Drag near trash to collect it")
     : tr("点击垃圾堆，走近自动吸取", "Click a heap to collect scrap");
-  byId("controls").hidden = !!placement || !!modal || !!game.inside;
+  byId("controls").hidden =
+    !!placement || !!modal || !!game.inside || game.moved || game.combat;
   byId("actions").hidden = byId("left").hidden = !!placement || !!game.inside;
   byId("map").hidden = !!game.inside;
   byId("mission").hidden = !!placement;
@@ -868,7 +1091,7 @@ function refreshHUD() {
   let r = game.inside
     ? tr("休息时机器照常工作", "Machines run while you rest")
     : game.raid
-      ? tr("自动攻击 · 强吸可震开敌人", "Auto-attack · Burst to repel")
+      ? tr("自动攻击 · 脉冲可震开敌人", "Auto-attack · Burst to repel")
       : t === "recycle"
         ? tr("拆成金属和能量芯，腾出背包空间", "Recycle for scrap and cores")
         : t === "boss"
@@ -880,6 +1103,37 @@ function refreshHUD() {
               : ["hut", "wall", "tower"].includes(t)
                 ? tr("点任务直接选址", "Tap the quest to place")
                 : "";
+  const guardian = nearest(player, game.enemies, 14, (u) => u.boss && u.zone);
+  if (game.raid) r = "";
+  else if (game.combat)
+    r =
+      game.energy >= 100
+        ? tr("脉冲已过载 · 引爆清场", "Trigger your charged pulse")
+        : tr(
+            "点敌人放战技 · 冲刺穿过红区",
+            "Tap enemy for skill · Dash through danger",
+          );
+  else if (t === "cache")
+    r = tr("湖心水晶可改装装备", "Lake crystals unlock upgrades");
+  else if (t === "start")
+    r = tr("守住三批追兵，取得返航坐标", "Survive three attacks to trace home");
+  else if (!game.moved && t === "collect")
+    r = tr(
+      "点废品堆自动走近，吸取后拆解",
+      "Tap a heap to collect, then recycle",
+    );
+  else if (game.shards) r = "";
+  if (guardian && !game.raid) {
+    const links = linkedGuards(game, guardian);
+    r =
+      tr(...captains[guardian.zone]) +
+      "  " +
+      Math.ceil((100 * guardian.hp) / guardian.max) +
+      "%  ·  " +
+      (links.length
+        ? tr("击破紫线护卫", "Break links") + " ×" + links.length
+        : tr("躲开红区", "Evade red zones"));
+  }
   setText("hint", placement ? "" : r);
   const [o, a] = interaction(),
     i = [
@@ -1028,7 +1282,7 @@ function showBuild() {
             "Tap a building to move, upgrade or salvage",
           )
         : tr(
-            "先盖一间小屋，解锁其他建筑",
+            "先盖一座营地，解锁其他建筑",
             "Start with a haven to unlock the other plans",
           )) +
       "</small>",
@@ -1044,7 +1298,7 @@ function showWorkshop() {
     .join("");
   panel(
     "work",
-    tr("小屋工作台", "Workbench"),
+    tr("营地工作台", "Workbench"),
     stash() +
       e +
       "<small>" +
@@ -1093,7 +1347,7 @@ function endPlacement() {
 function beginPlacement(e, t) {
   const s = plans[e];
   if (e !== "hut" && !game.home())
-    return notice(tr("先搭建小屋", "Build a haven first"));
+    return notice(tr("先搭建营地", "Build a haven first"));
   if (e === "shuttle" && (!game.gear.radio || game.cleared.length < 2))
     return notice(
       tr(
@@ -1172,7 +1426,9 @@ function validatePlacement() {
   placement.ok = game.valid(placement);
   const e = placement.ok
     ? tr("拖动选址", "Drag to place")
-    : tr("这里放不下", "Blocked");
+    : game.steep(placement)
+      ? tr("坡面太陡，移到平地", "Find level ground")
+      : tr("这里放不下", "Blocked");
   setText(
     "placement",
     e +
@@ -1199,7 +1455,7 @@ function showBuilding(e) {
           ),
     r =
       e.kind === "hut" && !game.raid
-        ? action("go-in", tr("进入小屋", "Go inside"), "gold")
+        ? action("go-in", tr("进入营地", "Go inside"), "gold")
         : e.kind === "shuttle" && !game.raid
           ? action("go-launch", tr("准备点火", "Ignition"), "gold")
           : "",
@@ -1252,6 +1508,56 @@ function showBuilding(e) {
  <div class="row">${r}${["relay", "shuttle"].includes(e.kind) ? "" : n}${o}</div><div class="row">${action("move", tr("移动", "Move"), "sea", "G")}${a}</div>`,
   );
 }
+function showLog() {
+  const rows = [
+    [tr("解放区域", "Zones"), game.cleared.length + " / 6"],
+    [tr("救援人数", "Crew"), game.crew.length],
+    [
+      tr("找回黑匣子", "Black boxes"),
+      game.caches.filter((c) => c.taken).length + " / " + game.caches.length,
+    ],
+    [tr("营地守卫成功", "Defenses"), game.won],
+    [tr("击破敌军", "Eliminations"), game.kills],
+    [tr("最佳连破", "Best chain"), game.record],
+    [tr("紧急撤离", "Recoveries"), game.downs],
+    [
+      tr("行动时间", "Elapsed"),
+      Math.floor(game.time / 60) + "m " + Math.floor(game.time % 60) + "s",
+    ],
+  ];
+  panel(
+    "log",
+    game.returned
+      ? tr("返航成功", "Welcome home")
+      : tr("远征记录", "Field log"),
+    '<img class="log-ship" src="' +
+      thumbnail(game.returned ? "rocket" : "lander") +
+      '">' +
+      "<p>" +
+      (game.returned
+        ? tr(
+            "全员安全返航。可以继续探索废星，解放余下的区域。",
+            "Crew safely home. You can return to finish exploring.",
+          )
+        : tr(
+            "回收两枚引擎，建造飞船，护送幸存者返航。",
+            "Collect two engines and launch the rescue ship.",
+          )) +
+      "</p>" +
+      '<div class="log-stats">' +
+      rows
+        .map(
+          ([text, n]) =>
+            "<div><small>" + text + "</small><strong>" + n + "</strong></div>",
+        )
+        .join("") +
+      "</div>" +
+      '<div class="row">' +
+      action("map", tr("查看地图", "Map"), "sea") +
+      action("exit", tr("继续探索", "Explore")) +
+      "</div>",
+  );
+}
 function showPause() {
   const e = (t, s, n) =>
     `<div class="prefs">${tr(s, n)}<button role="switch" aria-label="${tr(s, n)}" aria-checked="${options[t]}" class="switch ${options[t] ? "" : "off"}" data-act="toggle-${t}">${options[t] ? tr("开", "ON") : tr("关", "OFF")}</button></div>`;
@@ -1263,7 +1569,7 @@ function showPause() {
       e("shake", "镜头震动", "Camera shake") +
       `<div class="prefs">${tr("测试 · 无限金币和经验", "Test · Unlimited coins & XP")}<button role="switch" aria-label="${tr("无限金币和经验", "Unlimited coins and XP")}" aria-checked="${game.sandbox}" class="switch ${game.sandbox ? "" : "off"}" data-act="sandbox">${game.sandbox ? tr("开", "ON") : tr("关", "OFF")}</button></div>` +
       `<div class="prefs">语言 / Language${action("language", tr("中文", "English"), "sea")}</div>
- <div class="row">${action("replay", tr("重看序章", "Replay intro"), "sea")}</div>
+ <div class="row">${action("log", tr("远征记录", "Field log"), "lime")}${action("replay", tr("重看序章", "Replay intro"), "sea")}</div>
  <div class="row">${action("reset", tr("重新开始", "New game"), "red")}${action("close", tr("继续游戏", "Resume"), "lime")}</div>
  <small>${save() ? tr("进度已保存在这台设备上", "Saved on this device") : tr("此浏览器无法存档", "Storage unavailable")}</small>`,
   );
@@ -1276,8 +1582,8 @@ function showCrew() {
       teamCards() +
         "<p>" +
         tr(
-          "建好小屋后，靠近空投冰箱救出居民。",
-          "Build a haven, then approach the fallen fridge to rescue your crew.",
+          "建起营地，靠近落地的求救舱，接应幸存者。",
+          "Build a rescue camp and approach the escape pod.",
         ) +
         "</p>" +
         (game.sandbox && !game.inside
@@ -1321,7 +1627,8 @@ function showMap(e = false) {
       `
  <div class="row">${action("flip", e ? tr("回到正面", "Near side") : tr("查看背面", "Far side"), "sea")}</div>
  <canvas id="atlas" width="540" height="540"></canvas>
- <small>${label(climate(game).area)}　${tr("黄虚线是建造空地，绿点是废品，红圈是首领", "Gold dashes mark clearings · Green scrap · Red bosses")}</small>
+ <small>${label(climate(game).area)}　${tr("黄圈建造区 · 蓝点黑匣子 · 红圈首领", "Gold clearings · Blue caches · Red bosses")}</small>
+ <div class="row">${action("mods", tr("黑匣子改装", "Black box mods"), "violet", "R")}</div>
  ${game.vehicle && !game.driving ? '<div class="row">' + action("find-car", tr("找车", "Locate vehicle"), "sea") + "</div>" : ""}
  <div class="row">${action("unmark", tr("取消标记", "Clear pin"), "sea")}${game.home() ? action("return", icon("home") + tr("回家", "Recall"), "gold", "H") : ""}</div>`,
     ),
@@ -1340,12 +1647,98 @@ function recall() {
       vx: 0,
       vz: 0,
       heading: e.rot + 0.32,
+      boost: 0,
       water: 0,
     }),
     (view.ready = false),
     view.emit(player, 7929306, 34),
     sound.play("vac"),
-    (game.waypoint = null));
+    (game.dest = game.waypoint = null));
+}
+function briefRaid() {
+  const squad = ["lancer", "bulwark", "mortar", "welder"];
+  const desc = [
+    tr("横向闪开红色冲锋线", "Dodge across the charge lane"),
+    tr("绕到背后，或用脉冲破防", "Flank it or use a pulse"),
+    tr("离开红圈，追击后排", "Leave the circle and hunt it down"),
+    tr("点选施放战技，打断治疗", "Focus it to stop healing"),
+  ];
+  panel(
+    "brief",
+    tr("营地保卫战", "Hold the beacon"),
+    '<p class="briefing">' +
+      tr(
+        "通讯器需要锁定返航坐标。信标一开，三批追兵会从不同方向攻来。守住蓝色护盾，优先处理远处的炮车。",
+        "Keep the beacon alive through three attacks to trace a way home. Hunt the mortars first.",
+      ) +
+      "</p>" +
+      '<div class="intel">' +
+      squad
+        .map(
+          (id, i) =>
+            '<div><img src="' +
+            thumbnail(id) +
+            '"><strong>' +
+            label(troops[id]) +
+            "</strong><small>" +
+            desc[i] +
+            "</small></div>",
+        )
+        .join("") +
+      "</div>" +
+      '<div class="row">' +
+      action("exit", tr("继续备战", "Prepare"), "sea") +
+      action("signal", tr("发送信号", "Broadcast")) +
+      "</div>",
+  );
+}
+function showMods() {
+  const pending = optionsFor(game);
+  const purchased = Object.entries(game.mods)
+    .map(([id, n]) => tr(...relics[id]) + " ×" + n)
+    .join("　");
+  panel(
+    "mods",
+    tr("黑匣子改装", "Black box mods"),
+    "<p>" +
+      tr(
+        "每片湖的浮标能打捞一次。选一项永久改装，最多叠加四层。",
+        "One buoy per lake. Pick a permanent upgrade. Each stacks four times.",
+      ) +
+      "</p>" +
+      (game.shards
+        ? '<div class="mod-list">' +
+          pending
+            .map((id) => {
+              const mod = relics[id];
+              return (
+                '<button data-act="mod-' +
+                id +
+                '">' +
+                icon(mod[4]) +
+                "<div><strong>" +
+                tr(...mod) +
+                "</strong><small>" +
+                tr(mod[2], mod[3]) +
+                "</small></div><b>Lv." +
+                ((game.mods[id] || 0) + 1) +
+                "</b></button>"
+              );
+            })
+            .join("") +
+          "</div>"
+        : '<div class="row">' +
+          action("seek-cache", tr("追踪下一处浮标", "Track buoy"), "sea") +
+          "</div>") +
+      "<p>" +
+      tr("已打捞 ", "Salvaged ") +
+      game.caches.filter((o) => o.taken).length +
+      " / " +
+      game.caches.length +
+      "</p><small>" +
+      purchased +
+      "</small>",
+  );
 }
 function callRaid() {
   if (game.raid || !game.home() || !game.crew.length) return;
@@ -1355,7 +1748,7 @@ function callRaid() {
 }
 function enterHut(e = game.home(), t = false) {
   if (!e || game.raid)
-    return notice(tr("守住小屋再进去", "Finish the raid first"));
+    return notice(tr("守住营地再进去", "Finish the raid first"));
   if ((closePanel(), distance(player, e) > e.r + 2.45))
     if (e === game.home()) recall();
     else {
@@ -1374,12 +1767,22 @@ function launch(e) {
 function followQuest() {
   if (game.inside) return showWorkshop();
   let e = objective(game);
+  if (e === "cache" && game.marker) {
+    game.dest = { x: game.marker.x, z: game.marker.z };
+    return;
+  }
   if (e === "recycle") return showBag();
   if (e === "pin") game.waypoint = null;
   else if (e === "defend") recall();
-  else if (e === "start") callRaid();
+  else if (e === "start") briefRaid();
   else if (["hut", "tower", "wall", "shuttle"].includes(e)) {
     if (!game.enough(plans[e].cost)) return showBuild();
+    if (
+      ["tower", "wall"].includes(e) &&
+      game.home() &&
+      distance(player, game.home()) > 8
+    )
+      recall();
     beginPlacement(e);
   } else
     e === "radio"
@@ -1416,6 +1819,23 @@ function dispatch(e) {
     sound.play("snap", -7),
     !(placement && !["turn", "cancel", "confirm"].includes(e)))
   ) {
+    if (e.startsWith("mod-")) {
+      if (game.install(e.slice(4))) {
+        closePanel();
+        save();
+      }
+      return;
+    }
+    if (e === "mods") return showMods();
+    if (e === "seek-cache") {
+      const buoy = nearest(player, game.caches, Infinity, (o) => !o.taken);
+      if (buoy) {
+        game.waypoint = { x: buoy.x, z: buoy.z };
+        closePanel();
+      } else notice(tr("所有浮标已回收", "All boxes recovered"));
+      return;
+    }
+    if (e === "signal") return callRaid();
     if (e.startsWith("team-")) return showGear(Number(e.slice(5)));
     if (e.startsWith("equip-")) {
       const id = e.slice(6);
@@ -1464,7 +1884,7 @@ function dispatch(e) {
     if (e.startsWith("toggle-")) {
       const t = e.slice(7);
       options[t] = !options[t];
-      writeStore("v3-opts", JSON.stringify(options));
+      writeStore("v4-opts", JSON.stringify(options));
       showPause();
       return;
     }
@@ -1478,7 +1898,7 @@ function dispatch(e) {
           )[0];
       game.assign(s ? n : t, s ? t : n);
       options.assigned = true;
-      writeStore("v3-opts", JSON.stringify(options));
+      writeStore("v4-opts", JSON.stringify(options));
       showCrew();
       return;
     }
@@ -1552,6 +1972,21 @@ function dispatch(e) {
       case "launch":
         launch();
         break;
+      case "log":
+        showLog();
+        break;
+      case "skill":
+        if (!game.skill() && !player.skillCD)
+          notice(tr("靠近敌人再释放战技", "Move closer to use a skill"), 1);
+        break;
+      case "dash": {
+        const held = (a, b) => +(keys.has("Key" + a) || keys.has("Arrow" + b));
+        game.dash(
+          pointer?.drag ? pointer.u : held("D", "Right") - held("A", "Left"),
+          pointer?.drag ? pointer.w : held("S", "Down") - held("W", "Up"),
+        );
+        break;
+      }
       case "blast":
         if (game.inside) return;
         game.pulse();
@@ -1568,7 +2003,7 @@ function dispatch(e) {
         break;
       case "language":
         options.en = !options.en;
-        writeStore("v3-opts", JSON.stringify(options));
+        writeStore("v4-opts", JSON.stringify(options));
         D0 = "";
         O0 = 0;
         renderHUD();
@@ -1590,7 +2025,7 @@ function dispatch(e) {
         );
         break;
       case "erase":
-        if (!writeStore("v3", createGame().snapshot()))
+        if (!writeStore("v4", createGame().snapshot()))
           return notice(tr("存档写入失败", "Cannot write save"));
         erasing = true;
         location.reload();
@@ -1695,8 +2130,34 @@ function dragPlan(e) {
   Object.assign(placement, s);
   validatePlacement();
 }
+function focusAt(e) {
+  let target = null,
+    best = Infinity;
+  for (const unit of game.enemies) {
+    if (unit.hp <= 0) continue;
+    const q = view.screen(unit.x, unit.z, unit.boss ? 1.89 : 0.8);
+    if (!q.visible) continue;
+    const d = Math.hypot(e.clientX - q.x, e.clientY - q.y);
+    if (d < best && d < Math.max(23, view.px * (unit.boss ? 1.98 : 1.07))) {
+      best = d;
+      target = unit;
+    }
+  }
+  if (target) game.target(target);
+  return !!target;
+}
 canvas.addEventListener("pointerdown", (e) => {
-  if (modal || pointer || e.button > 0) return;
+  if (modal || e.button > 0) return;
+  if (pointer) {
+    if (
+      !placement &&
+      !game.inside &&
+      pointer.drag &&
+      pointer.id !== e.pointerId
+    )
+      focusAt(e);
+    return;
+  }
   sound.start();
   canvas.setPointerCapture(e.pointerId);
   const t = e.clientX,
@@ -1744,6 +2205,10 @@ canvas.addEventListener("pointermove", (e) => {
 function pointerUp(e) {
   if (pointer?.id === e.pointerId) {
     if (!pointer.drag && !modal && !placement && e.type === "pointerup") {
+      if (!game.inside && focusAt(e)) {
+        pointer = null;
+        return;
+      }
       let t = performance.now();
       if (t - hi < 345 && (!byId("notice").hidden || !byId("zone").hidden)) {
         byId("notice").hidden = byId("zone").hidden = true;
@@ -1775,7 +2240,24 @@ function pointerUp(e) {
         };
         return;
       }
-      if (game.marker && ["heap", "fridge"].includes(game.marker.kind)) {
+      const tapped = (entity, h, r) => {
+        const screen = view.screen(entity.x, entity.z, h);
+        return (
+          screen.visible &&
+          Math.hypot(e.clientX - screen.x, e.clientY - screen.y) <
+            Math.max(19, view.px * r)
+        );
+      };
+      const box = game.caches.find((u) => !u.taken && tapped(u, 1, 1.36));
+      if (box) {
+        game.dest = { x: box.x, z: box.z };
+        pointer = null;
+        return;
+      }
+      if (
+        game.marker &&
+        ["heap", "fridge", "blackBox"].includes(game.marker.kind)
+      ) {
         const r = game.marker,
           o = view.screen(
             r.x,
@@ -1836,10 +2318,27 @@ function pointerUp(e) {
 }
 for (const e of ["pointercancel", "pointerup", "lostpointercapture"])
   canvas.addEventListener(e, pointerUp);
+// Touch browsers only synthesize a click for the first finger. Fire combat
+// actions on press so the left thumb can keep steering with pointer capture.
+const directActions = new Set(["skill", "dash", "blast"]);
+interfaceRoot.addEventListener("pointerdown", (e) => {
+  const id = e.target.closest("[data-act]")?.dataset.act;
+  if (
+    e.button === 0 &&
+    directActions.has(id) &&
+    !modal &&
+    !placement &&
+    !movie.active
+  ) {
+    e.preventDefault();
+    dispatch(id);
+  }
+});
 interfaceRoot.addEventListener("click", (e) => {
   if (e.target === byId("veil")) return closePanel();
   const t = e.target.closest("[data-act]");
-  t && dispatch(t.dataset.act);
+  if (t && (!e.detail || !directActions.has(t.dataset.act)))
+    dispatch(t.dataset.act);
 });
 window.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
@@ -1920,6 +2419,10 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   const s = {
+    KeyJ: "skill",
+    ShiftLeft: "dash",
+    ShiftRight: "dash",
+    KeyR: "mods",
     Space: "blast",
     KeyQ: "goal",
     KeyB: "build",
@@ -1952,12 +2455,38 @@ resize();
 let lastFrame = performance.now(),
   lastSave = 0,
   lastHUD = 0;
+// Keep the text and radar crisp while adapting just the 3D render target.
+// Long windows avoid reallocating buffers for isolated frame spikes.
+let slow = 0,
+  fast = 0;
 function frame(e) {
-  const t = clamp((e - lastFrame) / 1e3, 0, 0.085);
+  const elapsed = clamp((e - lastFrame) / 1e3, 0, 0.45),
+    realTime = Math.min(0.085, elapsed);
+  const t =
+    hitStop > 0 && !movie.active && !modal
+      ? Math.max(realTime * 0.18, realTime - hitStop)
+      : realTime;
+  hitStop = Math.max(0, hitStop - realTime);
   if (((lastFrame = e), movie.active)) {
-    document.hidden || movie.draw(t);
+    document.hidden || movie.draw(elapsed);
     requestAnimationFrame(frame);
     return;
+  }
+  if (!modal && !placement && !document.hidden) {
+    slow = elapsed > 0.038 ? slow + 1 : Math.max(0, slow - 1);
+    fast = elapsed < 0.021 ? fast + 1 : 0;
+    if (
+      (slow >= 42 && view.resolution > 0.7) ||
+      (fast >= 240 && view.resolution < 1)
+    ) {
+      view.resolution = clamp(
+        view.resolution + (slow >= 42 ? -0.15 : 0.15),
+        0.7,
+        1,
+      );
+      view.resize();
+      fast = slow = 0;
+    }
   }
   const s = (o, a) => +(keys.has("Key" + o) || keys.has("Arrow" + a));
   let n = s("D", "Right") - s("A", "Left"),
@@ -2006,6 +2535,8 @@ function frame(e) {
   requestAnimationFrame(frame);
 }
 game.tick(0);
+if (!game.storySeen && matchMedia("(prefers-reduced-motion: reduce)").matches)
+  game.storySeen = true;
 (!game.storySeen || game.ending) && playStory(!!game.ending);
 frame(lastFrame);
 byId("loading").hidden = true;

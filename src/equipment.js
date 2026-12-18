@@ -1,5 +1,6 @@
 export const weapons = {
   blade: {
+    skill: ["回旋", "Whirl", "环身回旋斩", "360° cleave"],
     name: "弧光刀",
     en: "Sun blade",
     type: 0,
@@ -12,6 +13,7 @@ export const weapons = {
     tip: "Sweep a wide arc",
   },
   maul: {
+    skill: ["地裂", "Quake", "大范围眩晕", "Wide stun"],
     name: "破阵锤",
     en: "Quake maul",
     type: 0,
@@ -24,6 +26,7 @@ export const weapons = {
     tip: "Radial knockback",
   },
   gun: {
+    skill: ["聚火", "Volley", "三连重弹", "3 heavy rounds"],
     name: "废铁炮",
     en: "Scrap cannon",
     type: 1,
@@ -36,6 +39,7 @@ export const weapons = {
     tip: "Boosted by recycled ammo",
   },
   buckshot: {
+    skill: ["弹幕", "Salvo", "扇形九连射", "9-shot fan"],
     name: "烈火霰弹",
     en: "Firestorm",
     type: 1,
@@ -48,6 +52,7 @@ export const weapons = {
     tip: "Three spreading pellets",
   },
   arc: {
+    skill: ["雷暴", "Storm", "七连电击定身", "Stun 7 targets"],
     name: "电弧枪",
     en: "Arc caster",
     type: 2,
@@ -60,6 +65,7 @@ export const weapons = {
     tip: "Chain up to four hits",
   },
   rail: {
+    skill: ["贯星", "Lance", "超宽破盾光束", "Wide shield piercer"],
     name: "星轨光束",
     en: "Prism lance",
     type: 2,

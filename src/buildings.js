@@ -3,9 +3,9 @@ const plans = {
     hut: {
       r: 2.66,
       cost: [12, 0],
-      name: "太空小屋",
+      name: "救援营地",
       en: "Haven",
-      desc: "进屋休息、制造装备和修复通讯",
+      desc: "发射信标接应幸存者。回营回血、造车、修通讯器",
       tip: "Go inside to rest and craft gear.",
     },
     mill: {
@@ -77,11 +77,11 @@ const plans = {
   },
   bonuses = [
     null,
-    ["移动速度 +20%", "Run speed +20%"],
+    ["移动速度 +18%", "Run speed +18%"],
     ["吸取范围 +1 米", "Reach +1 m"],
     ["最大生命 +40", "Max HP +40"],
     ["炮塔射速 +35%", "Tower rate +35%"],
-    ["涡旋冷却 −1 秒", "Burst cooldown −1s"],
+    ["脉冲冷却 −1 秒", "Burst cooldown −1s"],
     ["武器伤害 +50%", "Weapon damage +50%"],
   ],
   crewLimit = 21,

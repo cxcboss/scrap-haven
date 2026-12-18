@@ -1,4 +1,5 @@
 const icons = {
+    dash: '<path fill="#a5fcef" d="m8 11 19 21L8 53h16l18-21-18-21Z"/><path fill="#f9fff5" d="m27 7 19 25-19 25h14l19-25L41 7Z"/><path stroke="#fff" d="M5 24h7M3 32h14M6 40h6"/>',
     metal:
       '<g transform="rotate(24 32 32)"><path fill="#627699" d="M10 18h44v34l-13 8H21l-11-8z"/><path fill="#c1d4e2" d="M21 6h22l12 12v23L43 52H21L9 41V18z"/><path fill="#fafce6" stroke="none" d="M12 20L23 9h18l10 9H34L13 35z"/><path fill="#43526c" d="M25 18h14l5 6v11l-5 6H25l-5-6V24z"/><path d="M22 33l7-7h8l6 7M21 52v6m22-6v6" fill="none"/></g>',
     core: '<path fill="#2474bb" d="M8 25L23 5h18l15 20-8 22-16 13-16-13z"/><path fill="#75fffa" d="M8 25L23 5h18l15 20-24 21z"/><path fill="#2abde6" stroke-width="2" d="M23 6l-3 17 12 23 12-23-3-17z"/><path fill="#e4ffff" stroke="none" d="M22 22l10-13 10 13-10 11z"/><path stroke="#f2ffff" d="M16 11l-3 6M9 6v10m-5-5h10"/>',

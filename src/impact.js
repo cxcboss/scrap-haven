@@ -5,8 +5,13 @@ import { offset } from "./planet.js";
 export class Impacts {
   effects = [];
   add(from, hit) {
-    const duration =
-      weapons[hit.id].type === 0 ? 0.34 : hit.id === "arc" ? 0.24 : 0.18;
+    const duration = hit.special
+      ? 0.43
+      : weapons[hit.id].type === 0
+        ? 0.34
+        : hit.id === "arc"
+          ? 0.24
+          : 0.18;
     const bolt = Array.from({ length: 9 }, () => Math.random() - 0.5);
     this.effects.push({
       ...hit,
@@ -42,7 +47,9 @@ export class Impacts {
       const item = weapons[id],
         t = 1 - effect.life / effect.duration,
         alpha = 1 - t * t;
-      const width = Math.max(1.7, view.px * (ally ? 0.071 : 0.113));
+      const width =
+        (effect.special ? 1.54 : effect.counter ? 1.23 : 1) *
+        Math.max(1.7, view.px * (ally ? 0.071 : 0.113));
       const height = ally ? 0.64 : game.driving ? 1.76 : 1.26;
       const origin = project(from, height),
         end = project(to, 0.92);
@@ -53,10 +60,12 @@ export class Impacts {
           const u = i / 36;
           const theta =
             id === "blade"
-              ? angle - 1.55 + 2.97 * (t * 0.48 + u * 0.52)
+              ? effect.special
+                ? angle + 6.283 * (t * 1.34 + u * 0.88)
+                : angle - 1.55 + 2.97 * (t * 0.48 + u * 0.52)
               : u * 6.283;
           const d =
-            item.range *
+            (effect.reach || item.range) *
             (id === "maul" ? Math.sqrt(t) : 0.63 + 0.37 * Math.sin(u * 2.7));
           points.push(
             project(offset(from, d, theta), id === "maul" ? 0.12 : 0.43 + u),
@@ -68,8 +77,11 @@ export class Impacts {
             const a = i * 0.524;
             stroke(
               [
-                project(offset(from, item.range * t * 0.5, a), 0.16),
-                project(offset(from, item.range * t, a), 0.3),
+                project(
+                  offset(from, (effect.reach || item.range) * t * 0.5, a),
+                  0.16,
+                ),
+                project(offset(from, (effect.reach || item.range) * t, a), 0.3),
               ],
               "#ffdc70",
               width * 0.51,
@@ -133,7 +145,7 @@ export class Impacts {
       glow(
         [project(tail, shot.y), project(shot, shot.y)],
         color,
-        view.px * 0.065,
+        view.px * (shot.heavy ? 0.145 : 0.065),
         0.85,
       );
     }

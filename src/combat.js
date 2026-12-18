@@ -1,13 +1,14 @@
+import { heightAt } from "./terrain.js";
 import { bearing, distance, offset, nearest } from "./planet.js";
 import { weapons, vehicleTypes } from "./equipment.js";
 import { moveToward } from "./buildings.js";
 
 export function attackPower(game, weapon, escort = false) {
-  const base = 8 + game.level * 3;
+  const base = 8 + game.level * 2;
   return Math.round(
     base *
       weapons[weapon].power *
-      (escort ? 0.54 : 1) *
+      (escort ? 0.44 * (1 + 0.15 * (game.mods.turret || 0)) : 1) *
       (game.cleared.includes(6) ? 1.5 : 1),
   );
 }
@@ -17,10 +18,29 @@ export function combat(game, emit, hit, fire) {
   function strike(actor, target, id) {
     const item = weapons[id],
       ally = actor !== player;
-    const power = attackPower(game, id, ally),
+    const counter = !ally && player.counter > 0;
+    const moving = !ally && Math.hypot(player.vx, player.vz) > 2.1;
+    const vantage =
+      !ally && player.altitude > heightAt(target.x, target.z) + 1.45;
+    const power = Math.round(
+        attackPower(game, id, ally) *
+          (counter ? 2.45 : 1) *
+          (vantage ? 1.32 : 1) *
+          (moving ? 1.14 + 0.12 * (game.mods.velocity || 0) : 1),
+      ),
       angle = bearing(actor, target);
+    if (!ally) {
+      player.empowered = counter;
+      if (counter) player.counter = 0;
+    }
     const event = (from, to) =>
-      emit("strike", from, { id, angle, to: { x: to.x, z: to.z }, ally });
+      emit("strike", from, {
+        id,
+        angle,
+        to: { x: to.x, z: to.z },
+        ally,
+        counter,
+      });
     const live = game.enemies.filter((e) => e.hp > 0);
     actor.recoil = item.type === 0 ? 0.38 : 0.19;
     if (item.type === 1) {
@@ -52,10 +72,15 @@ export function combat(game, emit, hit, fire) {
         next = nearest(from, live, 4.4, (e) => !touched.has(e));
       }
     } else {
-      event(actor, id === "rail" ? offset(actor, item.range, angle) : target);
+      event(
+        actor,
+        id === "rail"
+          ? offset(actor, item.range + (vantage ? 1.65 : 0), angle)
+          : target,
+      );
       for (const enemy of live) {
         const d = distance(actor, enemy);
-        if (d > item.range) continue;
+        if (d > item.range + (id === "rail" && vantage ? 1.65 : 0)) continue;
         const delta = bearing(actor, enemy) - angle;
         if (
           id === "rail" &&
@@ -72,15 +97,133 @@ export function combat(game, emit, hit, fire) {
         );
       }
     }
+    if (!ally) player.empowered = false;
     return (
       item.interval *
-      (1 - game.level * 0.045) *
-      (ally ? 1.55 + Math.max(0, game.jobs[1] - 3) * 0.12 : 1)
+      (1 - game.level * 0.027) *
+      (ally ? 1.72 + Math.max(0, game.jobs[1] - 3) * 0.38 : 1)
     );
+  }
+  // Shared cooldown across weapon swaps. No charge is spent on a missed input.
+  function skill(selected) {
+    if (game.inside || game.ending || player.skillCD > 0) return false;
+    const id = game.weapon,
+      item = weapons[id],
+      reach = item.range + (id === "rail" ? 3 : id === "gun" ? 2.45 : 1.45);
+    const live = game.enemies.filter(
+      (u) => u.hp > 0 && distance(player, u) <= reach,
+    );
+    const lock =
+      game.markTime > game.time && live.find((u) => u.id === game.focusId);
+    const target = selected || lock || nearest(player, live);
+    if (!live.includes(target)) return false;
+    const angle = bearing(player, target),
+      power = attackPower(game, id);
+    player.skillCD = 5.4;
+    player.recoil = 0.48;
+    game.aim = target;
+    game.moved = true;
+    emit("skill", player, id);
+    const trace = (from, to) =>
+      emit("strike", from, {
+        id,
+        angle,
+        to: { x: to.x, z: to.z },
+        special: true,
+        reach,
+      });
+    const interrupt = (enemy, seconds) => {
+      if (!enemy.boss) {
+        enemy.rush = enemy.charge = 0;
+        enemy.stun = Math.max(enemy.stun || 0, seconds);
+      }
+    };
+    if (id === "arc") {
+      const seen = new Set();
+      let next = target,
+        from = player;
+      while (next && seen.size < 7) {
+        seen.add(next);
+        trace(from, next);
+        interrupt(next, 1.03);
+        hit(next, Math.round(power * 1.52), from, 0.27, true);
+        from = next;
+        next = nearest(
+          from,
+          game.enemies,
+          5.6,
+          (u) => u.hp > 0 && !seen.has(u),
+        );
+      }
+    } else if (item.type === 1) {
+      trace(player, target);
+      const cone = [
+        target,
+        ...live.filter(
+          (u) => u !== target && Math.cos(bearing(player, u) - angle) > 0.69,
+        ),
+      ];
+      const count = id === "gun" ? 3 : 9;
+      for (let i = 0; i < count; i++) {
+        const delta = (i - (count - 1) / 2) * (id === "gun" ? 0.29 : 0.16);
+        fire(
+          player,
+          id === "gun" ? target : cone[i % cone.length],
+          Math.round(power * (id === "gun" ? 1.44 : 1.13)),
+          false,
+          delta,
+          id,
+          true,
+        );
+      }
+    } else {
+      trace(player, id === "rail" ? offset(player, reach, angle) : target);
+      for (const u of live) {
+        const delta = bearing(player, u) - angle;
+        if (
+          id === "rail" &&
+          (Math.cos(delta) < 0 ||
+            Math.abs(Math.sin(delta)) * distance(player, u) > 1.83)
+        )
+          continue;
+        interrupt(u, id === "maul" ? 1.6 : 0.49);
+        hit(
+          u,
+          Math.round(power * (id === "maul" ? 1.15 : 1.88)),
+          player,
+          id === "maul" ? 2.32 : 0.72,
+          true,
+        );
+      }
+    }
+    return true;
   }
   function playerAttack(dt) {
     const item = weapons[game.weapon];
-    game.aim = nearest(player, game.enemies, item.range, (e) => e.hp > 0);
+    const inReach = (e) =>
+      e.hp > 0 &&
+      distance(player, e) <=
+        item.range +
+          (item.type !== 0 && player.altitude > heightAt(e.x, e.z) + 1.45
+            ? 1.65
+            : 0);
+    const marked =
+      game.markTime > game.time &&
+      game.enemies.find((u) => u.id === game.focusId && inReach(u));
+    const threat =
+      game.raid &&
+      nearest(
+        player,
+        game.enemies,
+        item.range + 1.66,
+        (u) => u.wave && inReach(u),
+      );
+    game.aim =
+      marked ||
+      threat ||
+      nearest(player, game.enemies, item.range + 1.66, inReach);
+    player.vantage =
+      !!game.aim && player.altitude > heightAt(game.aim.x, game.aim.z) + 1.45;
     game.reload = (game.reload || 0) - dt;
     if (game.aim && game.reload <= 0)
       game.reload = strike(player, game.aim, game.weapon);
@@ -98,12 +241,22 @@ export function combat(game, emit, hit, fire) {
     );
     if (distance(member, player) > 15) Object.assign(member, slot);
     const melee = item.type === 0;
-    const target = nearest(
-      member,
-      game.enemies,
-      melee ? 9 : item.range,
-      (e) => e.hp > 0 && distance(player, e) < 12,
-    );
+    const marked =
+      game.time < game.markTime &&
+      game.enemies.find(
+        (u) =>
+          u.hp > 0 &&
+          u.id === game.focusId &&
+          distance(u, member) < (melee ? 9 : item.range),
+      );
+    const target =
+      marked ||
+      nearest(
+        member,
+        game.enemies,
+        melee ? 9 : item.range,
+        (e) => e.hp > 0 && distance(player, e) < 12,
+      );
     const goal =
       melee && target ? offset(target, 1.35, bearing(target, member)) : slot;
     member.walk = distance(member, goal) > 0.27;
@@ -122,5 +275,5 @@ export function combat(game, emit, hit, fire) {
     if (target && member.cool <= 0 && distance(member, target) <= item.range)
       member.cool = strike(member, target, id);
   }
-  return { playerAttack, escort };
+  return { playerAttack, escort, skill };
 }

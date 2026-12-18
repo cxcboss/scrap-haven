@@ -59,13 +59,23 @@ function elevation(e, t) {
         ),
       );
   let v =
-    0.035 + 0.087 * c + a * (0.85 + 0.78 * c + d + u * u * (0.31 + 0.73 * i));
+    0.035 + 0.087 * c + a * (1.1 + 1.1 * c + d + u * u * (0.36 + 0.78 * i));
+  // Two broad fault systems run across the far side. Their low saddles form
+  // passes; the foreground escarpment has a central opening above the crash.
+  const fault =
+    Math.sin(s * 0.181 + n * 0.057) +
+    0.71 * Math.cos(r * 0.22 + s * 0.065) +
+    0.34 * Math.sin(n * 0.51 - r * 0.097);
+  const saddle = smooth(
+    (Math.abs(Math.sin(n * 0.175 + r * 0.087)) - 0.07) * 1.76,
+  );
+  v += a * smooth((fault - 0.12) / 0.96) * (0.72 + 2.84 * saddle);
   // Stepped ridges rise beyond the grassland, with a pass following the trail.
   if (n > 12) {
     const rim = ridge(s, r);
     const pass = ridgeWeight(s, n);
     v +=
-      (1.03 * smooth((rim - 9.9) / 1.64) + 1.5 * smooth((rim - 13.9) / 1.35)) *
+      (1.69 * smooth((rim - 9.8) / 1.85) + 2.08 * smooth((rim - 13.7) / 1.85)) *
       pass;
   }
   const shore =
@@ -77,8 +87,8 @@ function elevation(e, t) {
     height = 0,
     strongest = 0;
   for (const flat of clearings) {
-    if (Math.abs(flat.z - t) > flat.r + 3) continue;
-    const weight = 1 - smooth((distance({ x: e, z: t }, flat) - flat.r) / 3);
+    if (Math.abs(flat.z - t) > flat.r + 4.6) continue;
+    const weight = 1 - smooth((distance({ x: e, z: t }, flat) - flat.r) / 4.6);
     if (weight === 1)
       return shore + (flat.height - shore) * smooth((o - 0.13) / 1.75);
     // Weighted skirts avoid a vertical cut where two gradients meet.

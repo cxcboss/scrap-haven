@@ -59,33 +59,29 @@ function objective(e) {
       : t("hut")
         ? e.fridge
           ? "crew"
-          : e.won
-            ? e.gear.radio
-              ? e.cleared.length < 2
-                ? "boss"
-                : t("shuttle")
-                  ? e.returned
-                    ? "free"
-                    : "launch"
-                  : "shuttle"
-              : "radio"
-            : t("tower")
-              ? t("wall")
-                ? "start"
-                : e.metal < 3
+          : !e.won && !e.caches.some((c) => c.taken)
+            ? "cache"
+            : e.won
+              ? e.gear.radio
+                ? e.cleared.length < 2
+                  ? "boss"
+                  : t("shuttle")
+                    ? e.returned
+                      ? "free"
+                      : "launch"
+                    : "shuttle"
+                : "radio"
+              : t("tower")
+                ? t("wall")
+                  ? "start"
+                  : e.metal < 3
+                    ? "collect"
+                    : "wall"
+                : e.metal < 12
                   ? "collect"
-                  : "wall"
-              : e.metal < 12
-                ? "collect"
-                : "tower"
+                  : "tower"
         : e.metal < 12
           ? "collect"
           : "hut";
 }
-function waterDepth(e, t) {
-  let s = 0;
-  for (let n of t)
-    Math.abs(e.z - n.z) < n.r && (s = Math.max(s, n.r - distance(n, e)));
-  return clamp(s - 0.12, 0, 1);
-}
-export { climate, objective, waterDepth };
+export { climate, objective };

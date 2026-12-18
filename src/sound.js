@@ -92,6 +92,32 @@ class Sound {
     this.ui.gain.setTargetAtTime(s.sound ? Rt(-3) : 0, t, 0.022);
     this.extra.gain.setTargetAtTime(this.battle ? Rt(-1) : 0, t, 0.341);
   }
+  punch(kind) {
+    if (!this.ctx || !this.opts.sound) return;
+    const c = this.ctx,
+      t = c.currentTime;
+    if (t - (this.last[kind] ?? -1) < 0.074) return;
+    this.last[kind] = t;
+    const [hi, lo, d, volume] = {
+      hit: [176, 56, 0.096, 0.14],
+      heavy: [209, 39, 0.19, 0.25],
+      mortar: [149, 57, 0.27, 0.22],
+      nova: [233, 33, 0.41, 0.31],
+      dash: [544, 94, 0.165, 0.091],
+      parry: [452, 1256, 0.16, 0.119],
+    }[kind];
+    const v = c.createGain(),
+      tone = c.createOscillator();
+    tone.type = kind === "hit" ? "triangle" : "sine";
+    tone.frequency.setValueAtTime(hi, t);
+    tone.frequency.exponentialRampToValueAtTime(lo, t + d);
+    v.gain.setValueAtTime(0.0001, t);
+    v.gain.exponentialRampToValueAtTime(volume, t + 0.007);
+    v.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    tone.connect(v).connect(this.fx);
+    tone.start(t);
+    tone.stop(t + d + 0.02);
+  }
   play(t, s = -4, n = 0) {
     if (!this.ctx || !this.opts.sound) return;
     const r = this.ctx,

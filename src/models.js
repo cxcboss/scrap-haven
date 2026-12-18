@@ -1,3 +1,4 @@
+import { frontModels } from "./front-models.js";
 import { workshop } from "./workshop-models.js";
 import {
   copyShape,
@@ -2246,6 +2247,10 @@ Object.assign(models, {
       );
   },
 });
+Object.assign(
+  models,
+  frontModels({ ball, box, cylinder, rod, torus, gem, curve }),
+);
 function model(e) {
   if (!modelCache.has(e)) {
     parts = [];

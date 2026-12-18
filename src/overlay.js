@@ -305,6 +305,7 @@ function drawAtlas(e, t, s, n, r) {
   }
   a.restore();
   for (const y of s.piles) y.empty || g(y, "#bbdd70", 3);
+  for (const box of s.caches) if (!box.taken) g(box, "#58fcff", 6.1);
   for (const y of s.enemies) y.boss || g(y, "#ed5048", 4);
   for (const y of s.enemies) y.boss && g(y, "#db4037", 11);
   for (const y of s.buildings)

@@ -146,6 +146,12 @@ export function loadoutPanels(
                 label(spec) +
                 "</strong><small>" +
                 tr(spec.desc, spec.tip) +
+                (team < 0
+                  ? "</small><small>" +
+                    tr(...spec.skill) +
+                    " · " +
+                    tr(...spec.skill.slice(2))
+                  : "") +
                 "</small>" +
                 "<span>" +
                 tr("伤害 ", "DMG ") +
@@ -174,8 +180,8 @@ export function loadoutPanels(
         "</div>" +
         "<small>" +
         tr(
-          "武器解锁后全队共用 · 射程内自动攻击",
-          "Unlock once for the squad · Auto-attack in range",
+          "射程内自动攻击 · 点击敌人或按 J 施放战技 · 冷却 5.4 秒",
+          "Auto-fire · Tap an enemy or press J for a skill every 5.4s",
         ) +
         "</small>" +
         (team < 0 && game.cleared.length
@@ -318,7 +324,7 @@ export function loadoutPanels(
         stash() +
         "<small>" +
         tr(
-          "可用金币购车，或在小屋制造。调车会把上一辆送回车库。",
+          "可用金币购车，或在营地制造。调车会把上一辆送回车库。",
           "Buy here or craft at home. Deploying returns the previous vehicle to storage.",
         ) +
         "</small>" +

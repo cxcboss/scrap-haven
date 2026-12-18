@@ -1,646 +1,479 @@
 import {
-  MeshStandardMaterial,
-  Mesh,
-  SphereGeometry,
-  DodecahedronGeometry,
   Group,
-  Scene,
-  PerspectiveCamera,
-  HemisphereLight,
-  DirectionalLight,
-  MeshLambertMaterial,
+  Vector3,
+  TorusGeometry,
+  Mesh,
   MeshBasicMaterial,
-  PlaneGeometry,
+  ShaderMaterial,
+  SphereGeometry,
+  PointLight,
   CanvasTexture,
   SRGBColorSpace,
-  Sprite,
-  SpriteMaterial,
-  AdditiveBlending,
-  ShaderMaterial,
+  InstancedMesh,
+  Object3D,
+  Color,
 } from "./engine.js";
 import { model } from "./models.js";
-import { Pilot } from "./pilot.js";
-import { planetRadius, clamp, rng } from "./planet.js";
-const Rs = [
-    [
-      "01   /   双星航道",
-      "01   /   BINARY SYSTEM",
-      "我叫阿岚，是地球来的货运飞行员。",
-      "I’m Lan, a cargo pilot from Earth.",
-      "一块太空废铁击穿了我的引擎。",
-      "A piece of orbital junk just tore through my engine.",
-    ],
-    [
-      "02   /   垃圾星 · 坠落谷",
-      "02   /   DROP VALLEY",
-      "迫降成功。飞船报废，通讯器也烧了。",
-      "I survived the crash. The ship and radio didn’t.",
-      "这里的垃圾堆里，似乎有什么东西在动……",
-      "Something’s moving in those trash heaps…",
-    ],
-    [
-      "03   /   回家的路",
-      "03   /   A WAY HOME",
-      "先吸几堆废铁，盖间能挡住兽群的小屋。",
-      "I’ll salvage scrap and build a shelter against the beasts.",
-      "造出通讯器，装好飞船，我就能回地球。",
-      "With a new radio and a ship, I can get back to Earth.",
-    ],
-  ],
-  Ls = [
-    [
-      "04   /   返航信号",
-      "04   /   HOMEWARD",
-      "双星落下，飞船终于冲出了垃圾星。",
-      "The twin suns set as we clear the atmosphere.",
-      "耳机里传来一个熟悉的声音。",
-      "A familiar voice crackles over the radio.",
-    ],
-    [
-      "05   /   地球轨道",
-      "05   /   EARTH ORBIT",
-      "“阿岚，地球收到了。欢迎回家。”",
-      "“We read you, Lan. Welcome home.”",
-      "返航成功  ·  继续探索你的星球",
-      "Mission complete  ·  Keep exploring your colony",
-    ],
-  ];
-function Ts() {
-  const e = document.createElement("canvas"),
-    t = (e.width = 1024),
-    s = (e.height = 512),
-    n = e.getContext("2d"),
-    r = rng(76758),
-    o = n.createLinearGradient(0, 0, 0, s);
-  for (let [u, v] of [
-    [0, "#bdeaff"],
-    [0.163, "#2377bb"],
-    [0.57, "#155ba7"],
-    [0.805, "#203c88"],
-    [1, "#8db2f6"],
+import { onSurface, heightAt, place } from "./terrain.js";
+import { clamp, rng, planetRadius } from "./planet.js";
+import { smooth } from "./landscape.js";
+
+function sky() {
+  const image = document.createElement("canvas");
+  image.width = 1536;
+  image.height = 960;
+  const c = image.getContext("2d"),
+    rand = rng(81);
+  const g = c.createLinearGradient(0, 0, 0, 960);
+  for (const [y, tint] of [
+    [0, "#122753"],
+    [0.31, "#245ea1"],
+    [0.62, "#6cd0db"],
+    [0.83, "#ffdfa6"],
+    [1, "#ec936a"],
   ])
-    o.addColorStop(u, v);
-  n.fillStyle = o;
-  n.fillRect(0, 0, t, s);
-  const a = [
-    [
-      [-17, 35],
-      [2, 39],
-      [18, 33],
-      [33, 32],
-      [41, 13],
-      [51, 11],
-      [42, -4],
-      [35, -23],
-      [21, -35],
-      [14, -31],
-      [10, -11],
-      [5, -1],
-      [9, 5],
-      [-14, 6],
-      [-18, 14],
-      [-10, 26],
-    ],
-    [
-      [-9, 37],
-      [-11, 44],
-      [7, 49],
-      [-3, 55],
-      [11, 57],
-      [12, 65],
-      [31, 71],
-      [45, 66],
-      [57, 70],
-      [69, 67],
-      [91, 78],
-      [109, 73],
-      [141, 72],
-      [173, 66],
-      [163, 60],
-      [144, 58],
-      [142, 48],
-      [130, 42],
-      [120, 26],
-      [109, 19],
-      [107, 9],
-      [99, 14],
-      [91, 22],
-      [78, 7],
-      [71, 20],
-      [58, 27],
-      [43, 12],
-      [36, 29],
-      [24, 42],
-      [7, 41],
-      [3, 44],
-    ],
-    [
-      [113, -21],
-      [124, -13],
-      [136, -14],
-      [143, -10],
-      [154, -28],
-      [146, -39],
-      [132, -31],
-      [117, -35],
-      [111, -26],
-    ],
-    [
-      [-167, 70],
-      [-142, 71],
-      [-121, 77],
-      [-80, 72],
-      [-54, 55],
-      [-77, 42],
-      [-80, 28],
-      [-94, 18],
-      [-79, 8],
-      [-103, 16],
-      [-118, 32],
-      [-127, 52],
-      [-145, 61],
-      [-172, 63],
-    ],
-    [
-      [-80, 8],
-      [-65, 12],
-      [-49, 2],
-      [-34, -6],
-      [-48, -25],
-      [-58, -43],
-      [-69, -56],
-      [-77, -12],
-    ],
-    [
-      [-74, 77],
-      [-40, 84],
-      [-17, 78],
-      [-45, 59],
-      [-52, 71],
-    ],
-    [
-      [-7, 52],
-      [-1, 59],
-      [2, 52],
-    ],
-    [
-      [46, -15],
-      [50, -12],
-      [49, -24],
-      [44, -25],
-    ],
-  ];
-  for (const u of a) {
-    n.beginPath();
-    for (let k = 0; k < u.length; k++) {
-      const [b, g] = u[k],
-        [y, S] = u[(k + 1) % u.length];
-      for (let $ = 0; $ < 5; $++)
-        n.lineTo(
-          t * (0.5 + (b + ((y - b) * $) / 5) / 360) + r() * 4,
-          s * (0.5 - (g + ((S - g) * $) / 5) / 180) + r() * 4,
-        );
+    g.addColorStop(y, tint);
+  c.fillStyle = g;
+  c.fillRect(0, 0, 1536, 960);
+  for (let i = 0; i < 550; i++) {
+    const x = rand() * 1536,
+      y = rand() * 600,
+      r = rand() ** 5 * 2 + 0.6;
+    c.globalAlpha = rand() * (1 - y / 670);
+    c.fillStyle = "#fffbea";
+    c.fillRect(x, y, r, r);
+    if (i % 27 === 0) {
+      c.fillRect(x - r * 2, y, r * 5, 0.8);
+      c.fillRect(x, y - r * 2, 0.8, r * 5);
     }
-    n.closePath();
-    n.strokeStyle = "#3bcec6";
-    n.lineWidth = 5;
-    n.stroke();
-    const v = n.createLinearGradient(0, 0, 0, s * 0.823);
-    for (let [k, b] of [
-      [0, "#f1fbff"],
-      [0.29, "#398566"],
-      [0.41, "#8eb448"],
-      [0.468, "#e9b666"],
-      [0.546, "#d6ab60"],
-      [0.668, "#488f49"],
-      [1, "#94a950"],
-    ])
-      v.addColorStop(k, b);
-    n.fillStyle = v;
-    n.fill();
   }
-  for (let u = 0; u < 180; u++) {
-    let v = r() * t,
-      k = r() * s;
-    n.fillStyle = "#f3ffff";
-    n.globalAlpha = 0.27 + 0.46 * r();
-    n.beginPath();
-    for (let b = 0; b < 8; b++)
-      n.ellipse(
-        v + b * 6,
-        k + 6 * Math.sin(b * 0.29) + r() * 2,
-        8 + r() * 11,
-        1 + r() * 3,
-        0.06,
-        0,
-        6.29,
-      );
-    n.fill();
-  }
-  const i = new CanvasTexture(e);
-  i.colorSpace = SRGBColorSpace;
-  const c = new Mesh(
-      new SphereGeometry(1, 72, 48),
-      new MeshStandardMaterial({
-        map: i,
-        roughness: 0.65,
-      }),
-    ),
-    d = new Mesh(
-      c.geometry,
-      new ShaderMaterial({
-        vertexShader:
-          "varying float n;void main(){vec4 w=modelViewMatrix*vec4(position,1.);n=max(0.,dot(normalMatrix*normal,normalize(-w.xyz)));gl_Position=projectionMatrix*w;}",
-        fragmentShader:
-          "varying float n;void main(){gl_FragColor=vec4(.26,.68,1.,pow(1.-n,3.)*.85);}",
-        transparent: true,
-        blending: AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-  return (d.scale.setScalar(1.026), c.add(d), c);
+  c.globalAlpha = 1;
+  const tex = new CanvasTexture(image);
+  tex.colorSpace = SRGBColorSpace;
+  return tex;
 }
-function Is() {
-  const e = document.createElement("canvas");
-  e.width = 1536;
-  e.height = 1024;
-  const t = e.getContext("2d"),
-    s = rng(63012);
-  t.fillStyle = "#100f2c";
-  t.fillRect(0, 0, e.width, e.height);
-  function n(o, a, i, c) {
-    let d = t.createRadialGradient(o, a, 0, o, a, i);
-    d.addColorStop(0, c);
-    d.addColorStop(1, c.slice(0, 7) + "00");
-    t.fillStyle = d;
-    t.fillRect(o - i, a - i, 2 * i, 2 * i);
-  }
-  n(390, 170, 889, "#22599cd1");
-  n(1220, 750, 716, "#944981cc");
-  for (let o = 0; o < 450; o++) {
-    let a = s() * 1536;
-    n(
-      a,
-      810 - 0.416 * a + Math.sin(a * 0.007) * 61 + (s() - 0.5) * 211,
-      s() * 180 + 36,
-      ["#b07cd90e", "#8e92fc18", "#7186b821", "#9933dd12"][o % 4],
-    );
-  }
-  for (let o = 0; o < 1721; o++) {
-    let a = s() * 1536,
-      i = s() * 1024,
-      c = 0.31 + s() ** 7 * 1.85;
-    t.fillStyle = ["#ffe7b3", "#fdf9ea", "#b6e2ff"][o % 3];
-    t.globalAlpha = 0.45 + s() * 0.55;
-    t.beginPath();
-    t.arc(a, i, c, 0, 6.29);
-    t.fill();
-    c > 1.89 &&
-      (t.fillRect(a - 4, i - 0.54, 8, 1),
-      t.fillRect(a - 0.51, i - 5, 1, 10),
-      n(a, i, 12, "#bce5ff88"));
-  }
-  const r = new CanvasTexture(e);
-  return ((r.colorSpace = SRGBColorSpace), r);
+function orb(parent, tint, x, y, z, size) {
+  const sphere = new Mesh(
+    new SphereGeometry(1, 32, 22),
+    new MeshBasicMaterial({ color: tint, fog: false }),
+  );
+  parent.add(sphere);
+  sphere.position.set(x, y, z);
+  sphere.scale.setScalar(size);
+  return sphere;
 }
-function gt(e, t) {
-  const s = document.createElement("canvas");
-  s.width = s.height = 256;
-  const n = s.getContext("2d"),
-    r = n.createRadialGradient(128, 128, 0, 128, 128, 128);
-  for (let [i, c] of [
-    [0, "#fffdee"],
-    [0.22, "#fffef1"],
-    [0.24, t],
-    [0.25, t + "aa"],
-    [0.36, t + "55"],
-    [1, t + "00"],
-  ])
-    r.addColorStop(i, c);
-  n.fillStyle = r;
-  n.fillRect(0, 0, 256, 256);
-  const o = new CanvasTexture(s);
-  o.colorSpace = SRGBColorSpace;
-  const a = new Sprite(
-    new SpriteMaterial({
-      map: o,
-      transparent: true,
-      blending: AdditiveBlending,
-      depthWrite: false,
+// A tilted gas giant. Bands rotate across the curved surface as the ship descends.
+function gasGiant() {
+  return new Mesh(
+    new SphereGeometry(1, 64, 36),
+    new ShaderMaterial({
+      vertexShader: `
+      varying vec3 local, eye;
+      void main(){
+        local=position;
+        eye=normalMatrix*normal;
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      }`,
+      fragmentShader: `
+      varying vec3 local, eye;
+      void main(){
+        vec3 n=normalize(eye);
+        float y=local.y+.024*sin(9.*local.x+6.*local.z+sin(local.y*22.))+.008*cos(local.z*27.);
+        float band=.55+.21*sin(y*17.)+.14*sin(y*31.)+.06*cos(y*96.);
+        vec3 c=mix(vec3(.81,.116,.09),vec3(1.,.68,.22),band);
+        c+=vec3(.32,.27,.21)*smoothstep(.78,.97,sin(y*24.+1.1));
+        float sun=dot(n,normalize(vec3(.91,.72,.25)));
+        c=mix(vec3(.20,.073,.18),c,smoothstep(-.74,.12,sun))*(.81+.2*sun);
+        c+=vec3(.41,.36,.16)*pow(1.-max(n.z,0.),2.);
+        gl_FragColor=vec4(c,1.);
+        #include <colorspace_fragment>
+      }`,
     }),
   );
-  return (a.scale.set(e, e, 1), a);
 }
-function he(e, t, s = 0, n = 0, r = 0, o = 1) {
-  return (
-    e.add(t),
-    t.position.set(s, n, r),
-    o !== 1 && t.scale.setScalar(o),
-    t
-  );
+function exhaust(ship) {
+  const flames = [];
+  for (const h of [-1, 1]) {
+    const jet = orb(ship, 0x48eaff, h * 1.289, 1.12, -2, 0.36);
+    const core = orb(ship, 0xfffae2, h * 1.289, 1.12, -2, 0.24);
+    flames.push(jet, core);
+  }
+  return flames;
 }
-function ve(e, t, ...s) {
-  return he(e, model(t), ...s);
-}
-class Cinematic {
-  constructor(t, s, n, r) {
-    this.view = t;
-    this.mixer = s;
-    this.tr = n;
-    this.finish = r;
+const tween = (a, b, f) => a + (b - a) * f;
+const at = (t, start, end) => smooth((t - start) / (end - start));
+export class Cinematic {
+  constructor(view, sound, tr, finish, game) {
+    this.view = view;
+    this.sound = sound;
+    this.tr = tr;
+    this.finish = finish;
+    this.game = game;
     this.node = document.createElement("div");
     this.node.id = "movie";
     this.node.hidden = true;
     document.body.append(this.node);
-    this.node.addEventListener("click", (o) => {
-      this.mixer.start();
-      const a = performance.now();
-      if (o.target.closest("button") || a - this.tap < 365) return this.stop();
-      this.tap = a;
-      this.next();
+    this.node.innerHTML =
+      '<button id="skip">' +
+      tr("跳过", "Skip") +
+      '  ❯❯</button><div class="radio-line"></div>';
+    this.node.addEventListener("pointerdown", (ev) => {
+      this.sound.start();
+      if (ev.target.closest("button")) this.stop();
     });
   }
   init() {
-    const t = (this.scene = new Scene());
-    this.camera = new PerspectiveCamera(35, 1, 0.15, 220);
-    this.sky = t.background = Is();
-    t.add(new HemisphereLight(16773855, 15242113, 1.73));
-    he(t, new DirectionalLight(16771532, 2.63), -6, 7, 3);
-    he(t, new DirectionalLight(10214911, 2.83), 4, 4, -5);
-    const s = (this.space = he(t, new Group()));
-    this.planet = he(
-      s,
-      new Mesh(
-        new SphereGeometry(planetRadius, 96, 48),
-        this.view.ground.material,
-      ),
-      0,
-      -24,
-      -12,
-      21 / planetRadius,
+    const group = (this.group = new Group());
+    this.ship = model("lander");
+    this.flames = exhaust(this.ship);
+    this.ship.scale.setScalar(1.08);
+    this.rocket = model("rocket");
+    this.flare = new PointLight(0xff923e, 0, 12, 1.32);
+    group.add(this.ship, this.flare, this.rocket);
+    this.atmosphere = sky();
+    this.particles = new InstancedMesh(
+      new SphereGeometry(1, 7, 5),
+      new MeshBasicMaterial({ fog: false }),
+      220,
     );
-    this.planet.rotation.x = 0.67;
-    this.suns = [
-      he(t, gt(11, "#ffad3e"), -4, 5, -13),
-      he(t, gt(6, "#38abff"), -0.88, 6, -12),
-    ];
-    const n = (this.flight = he(s, new Group()));
-    this.ship = ve(n, "rocket", 0, -2.48);
-    this.flame = he(n, gt(6, "#57edff"), 0, -2.7);
-    this.impact = he(s, gt(11, "#ff9433"), 0, 0.8, 1.5);
-    this.junk = ve(s, "scrap", 0, 0, 0, 3.3);
-    this.rocks = Array.from(
-      {
-        length: 22,
-      },
-      (d, u) =>
-        ve(
-          s,
-          ["scrap", "tin", "rim", "rock"][u % 4],
-          0,
-          0,
-          0,
-          0.36 + ((u * 53) % 10) * 0.139,
-        ),
-    );
-    const r = (this.ground = he(t, new Group())),
-      o = new Mesh(
-        new SphereGeometry(22, 80, 40),
-        new MeshStandardMaterial({
-          color: 7508812,
-          flatShading: true,
+    this.particles.frustumCulled = false;
+    this.axis = new Object3D();
+    group.add(this.particles);
+    const random = rng(281);
+    this.bits = Array.from({ length: 170 }, (_, i) => ({
+      a: random() * 6.28,
+      s: random(),
+      u: random(),
+      v: random(),
+      i,
+    }));
+    this.planet = new Group();
+    this.giant = gasGiant();
+    this.planet.add(this.giant);
+    orb(this.planet, 0xffecae, 1.57, 0.633, -1, 0.127);
+    for (const [d, r] of [
+      [1.23, 0.011],
+      [1.31, 0.048],
+      [1.42, 0.016],
+    ]) {
+      const ring = new Mesh(
+        new TorusGeometry(d, r, 8, 92),
+        new MeshBasicMaterial({
+          color: 0xffdf9f,
+          fog: false,
+          transparent: true,
+          opacity: r < 0.02 ? 0.62 : 0.88,
         }),
       );
-    he(r, o, 0, -22, 0);
-    this.hero = new Pilot();
-    he(r, this.hero.body, -0.27, 0, 1.27, 1.43);
-    ve(r, "wreck", -3.4, -0.48, -2.7, 1.64).rotation.set(0, 0.29, -0.83);
-    ve(r, "shroom", 4.62, -0.64, -3.86, 1.8);
-    ve(r, "tree", -6.3, -1.29, -5.6, 1.053);
-    ve(r, "sprout", -2.88, -0.27, 0.18, 1.38);
-    ve(r, "heap", 3.38, -0.31, -1.09, 1.68);
-    this.crab = ve(r, "crab", 3.06, 0.57, -1.1, 0.92);
-    this.radio = ve(r, "radio", 1.4, 0.05, 1.39, 0.655);
-    this.radio.rotation.set(0.052, -0.73, 0.23);
-    this.arc = he(r, gt(2, "#52bfff"), 1.16, 1.21, 1.5);
-    this.smoke = Array.from(
-      {
-        length: 14,
-      },
-      (d, u) =>
-        he(
-          r,
-          new Mesh(
-            new DodecahedronGeometry(1),
-            new MeshLambertMaterial({
-              color: u % 2 ? 4799302 : 5851213,
-            }),
-          ),
-        ),
-    );
-    const i = (this.camp = he(t, new Group()));
-    he(i, o.clone(), 0, -22, 0);
-    ve(i, "hut", -1.35, -0.07, -1.05, 1.28).rotation.y = 0.44;
-    ve(i, "tower", 2.23, -0.04, 1.03, 1.15).rotation.y = -0.6;
-    ve(i, "shuttle", 2.68, -0.66, -4.6, 1.37);
-    ve(i, "tree", -5.66, -0.911, -2.9);
-    ve(i, "wall", -2.94, -0.32, 2.28, 0.94);
-    ve(i, "alien2", 0.03, -0.03, 1.5, 0.71);
-    ve(i, "sprout", 1.01, 0, 1.8);
-    this.beacon = he(i, gt(2, "#ffe38b"), -1.35, 4.5, -1.05);
-    const c = new MeshBasicMaterial({
-      transparent: true,
-      opacity: 0.39,
-      depthWrite: false,
-      map: this.view.tex,
-      color: 2429743,
-    });
-    for (const d of [r, i])
-      for (const u of [...d.children]) {
-        if (u.geometry === o.geometry || u.position.y > 0.56) continue;
-        let v = u === this.hero.body ? 1 : u === this.radio ? 0.89 : 2.13,
-          k = new Mesh(new PlaneGeometry(2 * v, 1.68 * v), c),
-          { x: b, z: g } = u.position;
-        he(d, k, b + 0.21, 0.054 - (b * b + g * g) / 44, g + 0.06);
-        k.rotation.x = -Math.PI / 2;
-      }
-  }
-  start(t = false) {
-    if ((this.scene || this.init(), t && !this.earth)) {
-      this.arrival = he(this.scene, new Group());
-      this.earth = he(this.arrival, Ts(), 0, 1, -5.3, 4.72);
-      const s = (this.homebound = he(this.arrival, new Group()));
-      ve(s, "rocket", 0, -2.53, 0);
-      this.exhaust = he(s, gt(6, "#35aafe"), 0, -2.94);
+      ring.rotation.x = 1.27;
+      this.planet.add(ring);
     }
+    this.planet.rotation.z = -0.37;
+    group.add(this.planet);
+  }
+  start(end = false) {
+    if (!this.group) this.init();
+    this.end = end;
     this.active = true;
-    this.tap = -1e3;
+    this.elapsed = 0;
     this.node.hidden = false;
-    this.end = t;
-    this.lines = t ? Ls : Rs;
-    this.index = -1;
-    this.next();
+    this.node.querySelector("button").textContent =
+      this.tr("跳过", "Skip") + "  ❯❯";
+    this.view.scene.add(this.group);
+    this.view.take = this;
+    this.ship.visible = !end;
+    this.rocket.visible = end;
+    this.view.ready = false;
+    this.wreck = this.game.decor.find((o) => o.kind === "wreck");
+    // Replays run at the landing site even when requested far from home.
+    const player = this.game.player;
+    this.origin = end
+      ? this.game.buildings.find((b) => b.kind === "shuttle") || player
+      : { x: 0, z: 0 };
+    this.sceneGame = {
+      ...this.game,
+      inside: null,
+      player: {
+        ...player,
+        x: this.origin.x,
+        z: this.origin.z,
+        vx: 0,
+        vz: 0,
+        rot: -0.29,
+        heading: 0,
+        water: 0,
+        boost: 0,
+      },
+      pulls: [],
+      shots: [],
+      enemies: [],
+      crew: [],
+      aim: null,
+      pull: null,
+      marker: null,
+      driving: false,
+      vehicle: null,
+      dest: null,
+      combat: false,
+      time: end ? 235 : 0,
+      buildings: end
+        ? this.game.buildings.filter((b) => b !== this.origin)
+        : [],
+      fridge: null,
+    };
+    const world = (p) =>
+      onSurface(p.x, p.z, -0.41).add(
+        new Vector3(0, -planetRadius - heightAt(0, 0), 0),
+      );
+    this.ground = world(this.wreck);
+    const pose = new Object3D();
+    place(pose, this.wreck, -0.41, -1.952);
+    pose.rotateZ(-0.33);
+    this.landed = pose.quaternion.clone();
+    this.sound.play(end ? "pulse" : "motor", -6);
+    this.draw(0);
   }
   next() {
-    if (++this.index >= this.lines.length) return this.stop();
-    const t = this.lines[this.index],
-      s = this.tr(0, 1);
-    this.elapsed = 0;
-    this.hit = false;
-    this.duration = this.end ? (this.index === 0 ? 3.76 : 5.66) : 4.9;
-    this.node.innerHTML = `<button id="skip">${this.tr("跳过", "Skip")} ❯❯</button>
-   <div class="shot"><b>${t[s]}</b><div>${t[s + 2]}<br>${t[s + 4]}</div>
-   <small>${this.tr("轻触继续　·　双击跳过", "Tap to continue · Double tap to skip")}</small><i></i></div>`;
-    this.bar = this.node.querySelector("i");
-    this.end
-      ? this.mixer.play(this.index === 0 ? "motor" : "win")
-      : this.index === 1
-        ? this.mixer.play("crash")
-        : this.index === 2 && this.mixer.play("build");
+    this.stop();
   }
   stop() {
-    this.active &&
-      ((this.active = false), (this.node.hidden = true), this.finish());
+    if (!this.active) return;
+    this.active = false;
+    this.node.hidden = true;
+    this.view.scene.remove(this.group);
+    this.view.take = null;
+    this.view.elevation = null;
+    this.view.ready = false;
+    this.view.char.visible = this.view.base.visible = true;
+    const wreck = this.view.props.get(this.wreck);
+    if (wreck) wreck.visible = true;
+    this.finish();
   }
-  draw(t) {
-    if (
-      ((this.elapsed += t),
-      this.elapsed > this.duration && (this.next(), !this.active))
-    )
-      return;
-    const s = this.elapsed / this.duration,
-      n = this.elapsed,
-      r = this.view,
-      o = this.camera,
-      a = (o.aspect = r.w / r.h),
-      i = this.index;
-    this.bar.style.transform = "scaleX(" + s + ")";
-    this.sky.repeat.set(Math.min(1, a / 1.5), Math.min(1, 1.5 / a));
-    this.sky.offset.set(
-      (1 - this.sky.repeat.x) * (0.45 + 0.09 * s),
-      (1 - this.sky.repeat.y) * 0.5,
+  path(t) {
+    const u = clamp(t / 3.5, 0, 1),
+      drop = 1 - u;
+    return new Vector3(
+      this.ground.x + 31 * drop,
+      this.ground.y + 14.6 * (1 - u * u),
+      this.ground.z + 5.8 * drop - 3.1 * Math.sin(u * Math.PI),
     );
-    const c = this.end && i === 1;
-    this.arrival && (this.arrival.visible = c);
-    this.space.visible = i === 0;
-    this.ground.visible = i === 1 && !c;
-    this.camp.visible = i === 2;
-    const d = Math.max(1, 0.86 / a);
-    o.position.set(0, 0, 16 * d);
-    o.lookAt(0, 0, 0);
-    const u = this.end;
-    if (i === 0) {
-      const v = clamp((s - 0.54) / 0.46, 0, 1);
-      this.planet.position.y = -25.33 + 2.54 * (u ? 1 - s : v);
-      this.planet.rotation.z = 0.09 * n;
-      this.flight.position.set(
-        -0.74 + s * 1.2,
-        0.4 + 1.33 * s + (u ? 9 * s ** 4 : -v * v * 9.28),
-        0.68,
-      );
-      this.flight.rotation.set(
-        -0.29 + 0.13 * Math.sin(n * 2),
-        0.42 - 0.3 * s + v * 3.2 * (u ? 0 : 1),
-        u ? -0.71 + s * 0.48 : -1.054 + 0.15 * s - 1.86 * v,
-      );
-      this.flame.scale.set(
-        4 + Math.sin(n * 27) * 0.5,
-        8 + 1.78 * Math.cos(n * 19),
-        1,
-      );
-      this.junk.visible = !u && s < 0.56;
-      this.junk.rotation.set(n * 2, 2 * n, 3 * n);
-      this.junk.position.set((0.54 - s) * 17, 1.47 + (0.54 - s) * 8, 1.46);
-      this.impact.visible = !u;
-      this.impact.scale.setScalar(
-        19 * Math.max(0, 1 - Math.abs(s - 0.56) * 17),
-      );
-      !this.hit &&
-        s > 0.537 &&
-        !u &&
-        ((this.hit = true), this.mixer.play("crash"));
-      for (let k = 0; k < this.rocks.length; k++) {
-        let b = this.rocks[k],
-          g = 3.88 * k,
-          y = 4 + (k % 8);
-        k % 3 === 0 && !u
-          ? ((y = v * 13), (b.visible = v > 0))
-          : (b.visible = true);
-        b.position.set(
-          Math.cos(g + n * 0.055) * y,
-          Math.sin(g + n * 0.055) * y + 1,
-          k % 3 ? -2 - (k % 7) : 1.1,
-        );
-        b.rotation.set(g + n * 0.41, g + n * 0.28, 0);
-      }
-    } else
-      c
-        ? (this.earth.rotation.set(0.17, -1.84 - s * 0.38, -0.23),
-          this.earth.scale.setScalar(4.43 + s * 0.64),
-          this.homebound.position.set(
-            2.29 - s * 3.71,
-            -1.7 + 3.81 * s,
-            4.74 - s * 4.1,
-          ),
-          this.homebound.rotation.set(
-            -0.84 - 0.52 * s,
-            0.03 + s * 0.58,
-            0.91 - 0.32 * s,
-          ),
-          this.homebound.scale.setScalar(0.648 - 0.461 * s),
-          this.exhaust.scale.set(3.52, 7.36 + 0.62 * Math.cos(n * 24), 1))
-        : i === 1
-          ? (o.position.set(2.08 - s * 3, 2.4, 9.8 * d * (1 - 0.126 * s)),
-            o.lookAt(0, 0.96, 0),
-            this.hero.pose(
-              {
-                vx: 0,
-                vz: 0,
-              },
-              t,
-              n,
-              0.4,
-              0.74 * Math.cos(2.74 * n),
-              false,
-            ),
-            (this.hero.head.rotation.x += 0.25 + 0.23 * Math.sin(n * 2.5)),
-            this.crab.position.set(
-              3.19 - s * 1.05,
-              0.45 + 0.37 * Math.abs(Math.sin(n * 4)),
-              0.5 + s * 0.74,
-            ),
-            (this.crab.rotation.y = -0.91 + 0.26 * Math.cos(n * 3)),
-            this.arc.scale.setScalar(Math.max(0, Math.cos(n * 16) * 2.49)),
-            this.smoke.forEach((v, k) => {
-              let b = (k / 14 + n * 0.276) % 1;
-              v.position.set(
-                -1.68 - 0.43 * Math.cos(k * 5.7) - b * b * 1.4,
-                2.97 + b * 6.93,
-                -1.86 + 0.36 * Math.cos(k),
-              );
-              v.scale.setScalar(0.23 + 0.723 * Math.sin(b * 3.13));
-              v.rotation.z = k + n * 0.45;
-            }))
-          : (o.position.set(Math.sin(s - 0.36) * 6, 5.74, 15 * d),
-            o.lookAt(0, 1.76, 0),
-            this.beacon.scale.setScalar(2 + 0.87 * Math.sin(n * 5)));
-    o.updateProjectionMatrix();
-    for (const [v, k] of this.suns.entries()) {
-      k.visible = !c || v === 0;
-      const b = o.position.z + 15,
-        g = b * 0.315;
-      k.position.set(
-        g * a * (v ? 0.66 : 0.41),
-        o.position.y +
-          g * (v ? 0.66 : 0.5) -
-          ((o.position.y - (i === 2 ? 1.76 : i === 1 ? 0.96 : 0)) * b) /
-            o.position.z,
-        -15,
-      );
-      k.scale.setScalar(g * (v ? 0.416 : 0.794));
-      u && !c && (k.position.y -= g * 1.8 * s);
+  }
+  camera(v) {
+    const t = this.elapsed,
+      aspect = v.w / v.h;
+    const hero = new Vector3(0, 0.94, 0);
+    const aim = this.path(t);
+    aim.y += 1.12;
+    aim.x -= 1.03;
+    aim
+      .lerp(hero, at(t, 3.6, 5.75))
+      .lerp(new Vector3(0, 0, -1.03), at(t, 6.02, 7.73));
+    let tilt = 0.188 + 0.32 * at(t, 1.52, 3.85) - 0.097 * at(t, 4.1, 5.92);
+    tilt = tween(tilt, v.tilt, at(t, 6.02, 7.73));
+    let height =
+      (7.96 + 6.31 * at(t, 0.8, 3.66) - 7.19 * at(t, 3.81, 5.79)) /
+      Math.min(1, aspect);
+    height = tween(height, v.vh, at(t, 6.02, 7.73));
+    let swing = -0.38 + 0.48 * at(t, 0.63, 3.47) - 0.1 * at(t, 4.71, 6.39);
+    const shake = this.sound.opts.shake
+      ? Math.pow(1 - at(t, 3.5, 4.13), 2) * at(t, 3.44, 3.5)
+      : 0;
+    aim.x += 0.19 * shake * Math.sin(79 * t);
+    aim.y += 0.18 * shake * Math.sin(105 * t);
+    if (this.end) {
+      height = tween(14 / Math.min(1, aspect), 24, at(t, 1, 6));
+      tilt = 0.41 - 0.27 * at(t, 0, 5);
+      aim.set(0, 2.42 + this.lift * 0.91, 0);
+      swing = 0.21 * Math.cos(t);
     }
-    r.r.render(this.scene, o);
+    const c = v.cam;
+    c.left = (-height * aspect) / 2;
+    c.right = -c.left;
+    c.top = height / 2;
+    c.bottom = -c.top;
+    c.position
+      .set(
+        Math.sin(swing) * 72 * Math.cos(tilt),
+        72 * Math.sin(tilt),
+        Math.cos(swing) * 72 * Math.cos(tilt),
+      )
+      .add(aim);
+    c.lookAt(aim);
+    if (!this.end)
+      c.rotateZ(0.078 * (1 - at(t, 2.8, 4.48)) * Math.sin(1.8 * t));
+    this.skyPos = new Vector3(
+      -height * aspect * 0.31 + Math.min(t, 2) * 0.72,
+      height * 0.239,
+      -12,
+    )
+      .applyQuaternion(c.quaternion)
+      .add(aim);
+  }
+  stage(v) {
+    const t = this.elapsed;
+    const pos = this.path(t);
+    const intro = !this.end;
+    this.planet.visible = intro ? t < 2.31 : t > 3.6;
+    if (this.planet.visible) {
+      this.planet.position.copy(this.skyPos);
+      this.giant.rotation.y = t * 0.12;
+      this.planet.scale.setScalar(
+        intro ? 1.18 * (1 - at(t, 1.48, 2.31)) : 2.6 * at(t, 3.6, 5.82),
+      );
+    }
+    if (intro ? t < 3.87 : t > 2.45) v.scene.background = this.atmosphere;
+    const flash = intro ? at(t, 3.42, 3.51) - at(t, 3.51, 3.81) : 0;
+    this.node.style.setProperty("--flash", flash * 0.61);
+    if ((intro && t < 4) || !intro)
+      for (const light of v.suns) light.visible = false;
+    v.sel.visible = v.base.visible = v.dest.visible = false;
+    const crash = v.props.get(this.wreck);
+    if (crash) crash.visible = this.end || t >= 3.5;
+    this.ship.visible = intro && t < 3.5;
+    this.ship.position.copy(pos);
+    this.ship.rotation.set(
+      0.072 + t * 0.099,
+      -1.71 - 0.18 * Math.sin(t),
+      -0.28 + 0.43 * Math.sin(3.9 * t),
+      "YXZ",
+    );
+    this.ship.quaternion.slerp(this.landed, at(t, 2.91, 3.5));
+    this.flames.forEach((f, i) => {
+      const len =
+        (1.28 + 0.26 * Math.sin(t * 51 + i)) *
+        (i % 2 ? 0.57 : 1) *
+        (i > 1 ? 1 - 0.88 * at(t, 0.7, 2) : 1);
+      f.position.z = -2.01 - len * (i % 2 ? 0.89 : 0.62);
+      f.scale.x = f.scale.y = i % 2 ? 0.204 : 0.309;
+      f.material.transparent = true;
+      f.material.opacity = i % 2 ? 0.98 : 0.73;
+      f.scale.z = len;
+      if (i < 2) f.material.color.setHex(i ? 0xff9d38 : 0x53edff);
+    });
+    v.char.visible = intro && t > 3.39;
+    if (v.char.visible) {
+      const flight = 1 - at(t, 3.38, 5.43);
+      const kick = at(t, 3.36, 3.84) * (1 - at(t, 5.36, 5.84));
+      const crouch = at(t, 5.31, 5.46) - at(t, 5.46, 5.96);
+      for (let i = 0; i < 2; i++) {
+        const limb = v.pilot.legs[i];
+        limb.hip.rotation.x -= kick * (i ? 0.31 : 1.08) + crouch * 0.94;
+        limb.knee.rotation.x += kick * (i ? 1.24 : 0.89) + crouch * 1.56;
+        limb.ankle.rotation.x -= crouch * 0.62;
+        v.pilot.arms[i].shoulder.rotation.z += (i ? 1 : -1) * kick * 0.83;
+      }
+      v.pilot.hips.position.y -= crouch * 0.206;
+      v.pilot.ponytail.rotation.x += kick * 0.82;
+      v.char.position.x -= 6.74 * flight;
+      v.char.position.z -= 8.72 * flight;
+      v.char.position.y += Math.max(0, 4.46 * (1 - ((t - 4.14) / 1.29) ** 2));
+      v.pilot.chest.rotation.x +=
+        0.22 * flight + 0.51 * (at(t, 5.37, 5.48) - at(t, 5.52, 5.91));
+      v.pilot.root.rotation.y += 0.839 * flight;
+      if (t >= 7.5) v.base.visible = true;
+    }
+    this.rocket.position.y = this.lift;
+    this.flare.position.copy(intro ? pos : new Vector3(0, this.lift, 0));
+    this.flare.position.y += 1.37;
+    this.flare.intensity = intro
+      ? 10 + at(t, 3.38, 3.51) * 53 * (1 - at(t, 3.5, 4.27))
+      : 59;
+    let count = 0;
+    const particle = (p, size, color, stretch = 1) => {
+      this.axis.position.copy(p);
+      this.axis.scale.set(size * stretch, size, size);
+      this.axis.updateMatrix();
+      this.particles.setMatrixAt(count, this.axis.matrix);
+      this.particles.setColorAt(count++, new Color(color));
+    };
+    for (const b of this.bits) {
+      const a = b.a,
+        d = t - 3.48;
+      if (this.end) {
+        let u = (b.u + t * 1.46) % 1;
+        particle(
+          new Vector3(
+            Math.cos(a) * u * 2,
+            this.lift - u * 6,
+            Math.sin(a) * u * 2,
+          ),
+          (0.22 + b.s * 0.42) * (1 - u),
+          u < 0.42 ? 0xfffde5 : 0xff9131,
+        );
+      } else if (b.i < 81 && t < 4.41) {
+        const phase = (b.u + t * 1.14) % 1;
+        if (t < phase * 0.95 || t - phase * 0.95 > 3.48) continue;
+        const tail = this.path(t - phase * 0.95);
+        tail.x += 2;
+        tail.y += 1.1 + Math.sin(a) * (0.14 + phase * 1.74);
+        tail.z += 1.16 + Math.cos(a) * phase * 1.34;
+        particle(
+          tail,
+          (0.059 + b.s * 0.305) * (1 - phase * 0.72),
+          phase < 0.23
+            ? 0xffda59
+            : phase < 0.41
+              ? 0xff763b
+              : phase < 0.69
+                ? 0x705161
+                : 0xffcc9a,
+          1.35,
+        );
+      } else if (d > 0 && d < 1.67) {
+        const r = (3 + 4 * b.s) * Math.min(1, d);
+        const y = (4 + b.u * 8) * d - 8.4 * d * d;
+        particle(
+          this.ground
+            .clone()
+            .add(new Vector3(r * Math.sin(a), Math.max(0, y), r * Math.cos(a))),
+          (0.122 + 0.47 * b.v) * (1 - at(d, 0.62, 1.66)),
+          b.u > 0.77 ? 0xffcc51 : b.v > 0.43 ? 0xf6c287 : 0xab6c48,
+        );
+      } else if (t < 3.22) {
+        const s = (b.v + t * 0.84) % 1;
+        if (b.i % 2 === 0)
+          particle(
+            pos
+              .clone()
+              .add(new Vector3((s - 0.5) * 32, 14 * (b.u - 0.5), b.s * 9)),
+            0.004 + b.s * 0.007,
+            0xffefd7,
+            47,
+          );
+      }
+    }
+    this.particles.count = count;
+    this.particles.instanceMatrix.needsUpdate = true;
+    if (count) this.particles.instanceColor.needsUpdate = true;
+  }
+  draw(dt) {
+    this.elapsed += dt;
+    const t = this.elapsed;
+    if (t > (this.end ? 6.18 : 7.79)) return this.stop();
+    if (!this.end && t >= 3.5 && t - dt < 3.5) this.sound.play("crash", -1);
+    if (!this.end && t >= 5.42 && t - dt < 5.42) this.sound.play("gravel", -5);
+    this.lift = 1.05 * Math.max(0, t - 1.04) ** 2;
+    this.view.draw(this.sceneGame, dt);
+    const line = this.end
+      ? this.tr(
+          "地球收到了。阿岚，欢迎回家。",
+          "Earth here. Welcome home, Lan.",
+        )
+      : t < 3.35
+        ? this.tr(
+            "右引擎失火！准备迫降。",
+            "Starboard engine on fire! Brace for impact.",
+          )
+        : t < 4.52
+          ? ""
+          : this.tr(
+              "同伴还在轨道上。得先收废铁，搭个营地接应他们。",
+              "The crew is still in orbit. I need scrap for a beacon.",
+            );
+    this.node.querySelector(".radio-line").textContent = line;
+    this.node.style.setProperty(
+      "--cinema",
+      this.end ? 1 : 1 - at(t, 6.77, 7.77),
+    );
   }
 }
-export { Cinematic };

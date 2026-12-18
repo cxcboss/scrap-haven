@@ -170,6 +170,14 @@ const groundColor = `
   float detail=mix(details.g*.48,details.r*.67,grass)+.046*details.b;
   diffuseColor.rgb *= 1.+detail;
   diffuseColor.rgb += vec3(.064,.044,.008)*max(0.,details.r)*grass;
+  float ledge=(1.-smoothstep(.695,.949,groundGrade))*smoothstep(.57,1.7,bank);
+  float elev=length(groundPos)-${planetRadius.toFixed(6)};
+  float layers=sin(10.4*elev+.6*sin(point.x*1.6+point.z)+details.g*1.3);
+  float strata=.12*layers+.12*smoothstep(.44,.64,layers)+.15*details.b;
+  vec3 cliff=mix(vec3(.204,.096,.084),vec3(.56,.305,.153),.43+.27*sin(elev*2.4)+strata);
+  cliff=mix(cliff,cliff.bgr*.84,smoothstep(.15,.65,diffuseColor.b-diffuseColor.r+.23));
+  diffuseColor.rgb=mix(diffuseColor.rgb,cliff,ledge*.89);
+  diffuseColor.rgb*=1.+.065*smoothstep(1.5,4.5,elev);
   float lake = 1.-smoothstep(-.08,.08,bank);
   if(bank<.36){
     vec2 p=vec2(point.x-.47*point.y, point.z+.39*point.y);
@@ -202,13 +210,13 @@ export function groundMaterial(decor) {
     shader.uniforms.strokes = strokes;
     shader.uniforms.biomeMask = { value: mask };
     shader.vertexShader =
-      "varying vec3 groundPos;\n" +
+      "varying vec3 groundPos; varying float groundGrade;\n" +
       shader.vertexShader.replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\n groundPos=position;",
+        "#include <begin_vertex>\n groundPos=position; groundGrade=dot(normal,normalize(position));",
       );
     shader.fragmentShader =
-      "varying vec3 groundPos; uniform float tide; uniform sampler2D strokes; uniform sampler2D biomeMask;\n" +
+      "varying vec3 groundPos; varying float groundGrade; uniform float tide; uniform sampler2D strokes; uniform sampler2D biomeMask;\n" +
       shader.fragmentShader
         .replace("#include <map_fragment>", groundColor)
         .replace(

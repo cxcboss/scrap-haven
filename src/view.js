@@ -336,13 +336,15 @@ class WorldView {
     this.ready = false;
     this.offX = 0;
     this.offZ = 0;
+    this.resolution = 1;
     this.resize();
   }
   resize() {
     this.w = innerWidth;
     this.h = innerHeight;
     this.r.setPixelRatio(
-      Math.min(2, devicePixelRatio, 1780 / Math.max(this.w, this.h)),
+      this.resolution *
+        Math.min(2, devicePixelRatio, 1780 / Math.max(this.w, this.h)),
     );
     this.r.setSize(this.w, this.h);
   }
@@ -361,11 +363,13 @@ class WorldView {
         : t.driving
           ? 1.23
           : t.combat
-            ? 1.082
+            ? 1.13
             : t.pulls.length
               ? 0.942
               : 1;
-    this.zoom += (u - this.zoom) * (this.ready ? 1 - Math.exp(-s * 4.9) : 1);
+    this.zoom +=
+      (u + (r.boost > 0 ? 0.13 : 0) - this.zoom) *
+      (this.ready ? 1 - Math.exp(-s * 4.9) : 1);
     const v = this.w / this.h,
       k = (this.vh = c
         ? Math.max(12, 10.84 / v)
@@ -390,11 +394,22 @@ class WorldView {
     a.bottom = -k / 2;
     a.position.set(S, 72 * Math.sin(this.tilt), $ + 72 * Math.cos(this.tilt));
     a.lookAt(S, 0, $);
+    this.take?.camera(this);
     a.updateProjectionMatrix();
     a.updateMatrixWorld();
     this.focus = o;
     orient(this.globe.quaternion, o, o.heading ?? r.heading).invert();
-    this.globe.position.y = -planetRadius - heightAt(o.x, o.z);
+    const elevation = heightAt(o.x, o.z);
+    this.elevation =
+      n ||
+      c ||
+      this.take ||
+      this.elevation == null ||
+      Math.abs(elevation - this.elevation) > 1.85
+        ? elevation
+        : this.elevation +
+          (elevation - this.elevation) * (1 - Math.exp(-s * 13));
+    this.globe.position.y = -planetRadius - this.elevation;
     this.globe.updateMatrixWorld();
     if (!c) {
       this.ground.selectTiles(this.globe, a, o);
@@ -516,6 +531,13 @@ class WorldView {
           : t === "wall"
             ? r.scale.setScalar(1.79)
             : t !== "hut" && r.scale.setScalar(t === "farm" ? 1.4 : 1.185);
+    if (t === "rocket" || t === "lander") {
+      const bounds = r.geometry.boundingSphere;
+      const scale = 2.35 / bounds.radius;
+      r.scale.setScalar(scale);
+      r.position.copy(bounds.center).multiplyScalar(-scale);
+      r.position.y += 1.65;
+    }
     if (t === "bike" || t === "trike") {
       addRoadWheels(r, t);
       r.rotation.y = 1.46;
@@ -656,6 +678,11 @@ class WorldView {
       !!S,
       riding,
     );
+    if (r.boost > 0 && !riding) {
+      this.pilot.hips.position.y -= 0.15;
+      this.pilot.chest.rotation.x += 0.54;
+      this.pilot.scarf.rotation.y -= 0.45;
+    }
     y.updateMatrixWorld(true);
     this.mouth = this.pilot.muzzle.getWorldPosition(new Vector3());
     t.driving &&
@@ -666,12 +693,30 @@ class WorldView {
       y: ((1 - $.y) * this.h) / 2,
     };
     this.mouth.applyMatrix4(a.matrixWorld.clone().invert());
-    t.driving || b(r, 0.591);
+    t.driving || (this.take && this.take.elapsed < 5.1) || b(r, 0.591);
     this.base.visible = true;
     drapeRing(this.base, r, t.driving ? 1.54 : 0.74);
     this.base.material.color.set(
       r.inv > 0.5 ? 16737622 : r.water ? 10353407 : 16772498,
     );
+    // Fade cover between the camera and a threat. Reuse each projected
+    // position for all props, including during large defensive waves.
+    const focus = n || r,
+      sights = [this.screen(focus.x, focus.z)];
+    if (!n && !this.take) {
+      for (const u of t.enemies) {
+        if (!u.hp || distance(u, r) > 13) continue;
+        if (
+          u.link ||
+          u.charge > 0 ||
+          u.rush > 0 ||
+          u === t.aim ||
+          u.boss ||
+          (u.id === t.focusId && t.markTime > t.time)
+        )
+          sights.push(this.screen(u.x, u.z));
+      }
+    }
     const R = (p, E) => {
       if (p === n?.moving) return;
       const H = distance(this.focus, p);
@@ -694,7 +739,14 @@ class WorldView {
             ? "guardian" + p.zone
             : p.kind;
       if (!O) {
-        if (((O = model(Q)), a.add(O), this.props.set(p, O), Q === "rover"))
+        if (
+          ((O = model(
+            Q === "wreck" ? "lander" : Q === "fridge" ? "capsule" : Q,
+          )),
+          a.add(O),
+          this.props.set(p, O),
+          Q === "rover")
+        )
           for (let D of [-1, 1])
             for (let F = -1; F <= 1; F++) {
               const fe = model("wheel");
@@ -702,6 +754,12 @@ class WorldView {
               O.add(fe);
             }
         if (Q === "bike" || Q === "trike") addRoadWheels(O, Q);
+        if (Q === "blackBox") {
+          const light = flare("#58faff");
+          light.position.y = 1.287;
+          light.scale.setScalar(2.03);
+          O.add(light);
+        }
         if (Q === "hut")
           for (let D of [-1, 1]) {
             let F = flare("#ffae28");
@@ -733,8 +791,13 @@ class WorldView {
           ].includes(Q) && (je -= 0.083),
           Q === "wreck")
         ) {
-          je = -0.79;
+          je = -0.41;
+          ee = -0.33;
+          Z = -1.952;
+          Le = 1.08;
           for (let D = 0; D < 6; D++) {
+            if (this.take && !this.take.end && this.take.elapsed < 3.5)
+              continue;
             const F = (o * 0.294 + D / 6) % 1,
               fe = step(p, 2.51 + 1.37 * F, -1.76);
             k(
@@ -755,6 +818,20 @@ class WorldView {
         }
         ["tree", "palm", "shroom", "worm", "fir"].includes(Q) &&
           (ee += oe * (Q === "tree" ? 0.013 : 0.033));
+      }
+      if (Q === "blackBox") {
+        je = 0.115 + 0.094 * oe;
+        Z = o * 0.76;
+        O.children[0].material.opacity = 0.32 + 0.12 * oe;
+        for (let j = 0; j < 8; j++) {
+          const phase = (j / 8 + o * 0.58) % 1;
+          g(
+            offset(p, 0.48 + 0.48 * phase, 2.401 * j + o),
+            phase * 2.67,
+            0.079 * Math.sin(Math.PI * phase),
+            0x7affff,
+          );
+        }
       }
       if (E === 1) {
         if (p.pull) {
@@ -862,10 +939,11 @@ class WorldView {
       }
       if (
         (E === 3 &&
-          (Q === "crab"
+          (["crab", "lancer", "captain"].includes(Q)
             ? ((ee = 0.09 * Math.sin(o * 15 + p.x)),
               (je += 0.092 * Math.abs(Math.sin(o * 9))))
-            : ((je += 0.26 + oe * 0.112), (ee += oe * 0.052)),
+            : ["bot", "welder", "boss"].includes(p.kind) &&
+              ((je += 0.205 + oe * 0.129), (ee += oe * 0.07)),
           b(p, p.boss ? 1.97 : 1.079),
           p.hit > 0 && (Le *= 1 + p.hit),
           p.charge > 0 &&
@@ -903,25 +981,54 @@ class WorldView {
       }
       place(O, p, je, Z);
       O.rotateZ(ee);
+      if (E === 3) {
+        O.rotateX(
+          p.stun > 0
+            ? -0.312
+            : p.charge > 0
+              ? -0.126
+              : p.rush > 0
+                ? 0.24
+                : (p.hit || 0) * 0.8,
+        );
+        if (p.hit > 0.073) {
+          // Use a brief self-lit finish on the struck unit only.
+          if (!O.userData.flash) {
+            O.userData.paint = O.material;
+            O.userData.flash = O.material.clone();
+          }
+          O.material = O.userData.flash;
+          O.material.emissive.setHex(p.heavy ? 0xffedb6 : 0xff6656);
+          O.material.emissiveIntensity = (p.hit - 0.073) * 9.8;
+        } else O.material = O.userData.paint || O.material;
+      }
       O.scale.setScalar(Le);
       O.userData.original && (O.material = O.userData.original);
-      const _e = n || r;
       if (
         (E === 0 || E === 2 || (vehicleTypes[Q] && !t.driving)) &&
-        distance(p, _e) < 10
+        H < (sights.length > 1 ? 21 : 10)
       ) {
-        const D = this.screen(_e.x, _e.z),
-          F = Math.abs(U.x - D.x) / this.px,
-          fe = (U.y - D.y) / this.px;
-        if (
-          fe > 0 &&
-          F <
-            Math.max(
-              p.r + 0.42,
-              ["tree", "orchid", "fir", "palm"].includes(Q) ? 2.45 : 0.65,
-            ) &&
-          fe < O.geometry.boundingSphere.radius * Le * 1.33 + 0.88
-        ) {
+        const tall = [
+          "tree",
+          "orchid",
+          "fir",
+          "palm",
+          "car",
+          "ship",
+          "wreck",
+        ].includes(Q);
+        const width = Math.max((p.r || 0) + 0.42, tall ? 2.45 : 0.65);
+        const height = O.geometry.boundingSphere.radius * Le * 1.33 + 0.88;
+        const covered = sights.findIndex((q, index) => {
+          if (index > 0 && !tall && height < 2.3) return false;
+          const front = (U.y - q.y) / this.px;
+          return (
+            front > (index ? -0.26 : 0) &&
+            front < height &&
+            Math.abs(U.x - q.x) < this.px * width
+          );
+        });
+        if (covered !== -1) {
           if (!O.userData.glass) {
             O.userData.original = O.material;
             let Pe = (O.userData.glass = O.material.clone());
@@ -930,9 +1037,11 @@ class WorldView {
             Pe.depthWrite = false;
           }
           O.material = O.userData.glass;
+          O.material.opacity = covered ? 0.17 : 0.14;
         }
       }
     };
+    for (const chest of t.caches) if (!chest.taken) R(chest, 8);
     for (let p of t.decor) R(p, 0);
     for (let p of t.piles) p.empty || R(p, 6);
     for (let p of t.loot)
@@ -969,6 +1078,7 @@ class WorldView {
       if (!i.has(p)) {
         a.remove(E);
         E.userData.glass?.dispose();
+        E.userData.flash?.dispose();
         for (const H of E.children)
           H.isSprite && (H.material.map.dispose(), H.material.dispose());
         this.props.delete(p);
@@ -1002,6 +1112,7 @@ class WorldView {
       drapeRing(this.bound, n, n.r + 0.095);
       n.radius && drapeRing(this.area, n, n.radius);
     } else this.ghost && (this.ghost.visible = false);
+    if (this.fx.length > 400) this.fx.splice(0, this.fx.length - 400);
     for (let p of this.fx) {
       Object.assign(p, step(p, p.vx * s, p.vz * s));
       p.y += p.vy * s;
@@ -1019,6 +1130,7 @@ class WorldView {
     u && (this.dust.instanceColor.needsUpdate = true);
     this.shadow.count = d;
     this.shadow.instanceMatrix.needsUpdate = true;
+    this.take?.stage(this);
     this.r.render(this.scene, this.cam);
   }
 }
