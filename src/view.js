@@ -1,5 +1,7 @@
+import { dressBuilding } from "./battlements.js";
+import { waystones, flowers } from "./routes.js";
 import { Fence } from "./fences.js";
-import { heaps } from "./world.js";
+import { heaps, sceneryShape } from "./world.js";
 import { weapons, vehicleTypes } from "./equipment.js";
 
 import {
@@ -212,7 +214,7 @@ function oi(e) {
   e.add(new HemisphereLight(16774399, 14004187, 1.536));
   const t = new DirectionalLight(16772553, 2.332);
   t.castShadow = true;
-  t.shadow.mapSize.set(1536, 1536);
+  t.shadow.mapSize.set(768, 768);
   t.shadow.bias = -45e-5;
   t.shadow.normalBias = 0.026;
   t.shadow.radius = 2;
@@ -248,7 +250,7 @@ class WorldView {
     this.canvas = t;
     this.r = new WebGLRenderer({
       canvas: t,
-      antialias: true,
+      antialias: false,
       powerPreference: "high-performance",
     });
     this.r.shadowMap.enabled = true;
@@ -269,9 +271,16 @@ class WorldView {
     this.globe = new Group();
     this.globe.position.set(0, -planetRadius, 0);
     s.add(this.globe);
-    this.ground = makeTerrain(game.decor);
+    this.ground = makeTerrain();
     this.globe.add(this.ground);
     this.showGroundCover = plantGround(this.globe);
+    // All tribal infantry use the same boots. Batch the animated legs in
+    // globe-local space, so each extra soldier costs just one body mesh.
+    const boot = model("tribeLeg");
+    this.feet = new InstancedMesh(boot.geometry, boot.material, 256);
+    this.feet.frustumCulled = false;
+    this.globe.add(this.feet);
+    this.footPose = new Object3D();
     this.tex = Js();
     this.shadow = new InstancedMesh(
       new PlaneGeometry(2, 2).rotateX(-Zs),
@@ -350,7 +359,7 @@ class WorldView {
   }
   frame(t, s, n) {
     const r = t.player,
-      o = n?.focus || r,
+      o = this.transit?.focus || n?.focus || r,
       a = this.cam,
       i = this.scene,
       c = (this.inside = !!t.inside);
@@ -376,9 +385,7 @@ class WorldView {
         : Math.min(38, Math.max(18.3, 16.48 / v)) * this.zoom);
     this.vw = k * v;
     this.px = this.h / k;
-    this.tilt = c
-      ? 0.824
-      : Math.acos(1 - Math.min(0.558, (k * 0.416) / planetRadius));
+    this.tilt = c ? 0.824 : clamp(0.672 + (k - 18.3) * 0.014, 0.65, 1.03);
     const b = c ? 0 : 1.03,
       g = this.ready ? 1 - Math.exp(-s * 5.48) : 1;
     this.offX += ((n || c ? 0 : r.vx * 0.14) - this.offX) * g;
@@ -404,15 +411,17 @@ class WorldView {
       n ||
       c ||
       this.take ||
+      this.transit ||
       this.elevation == null ||
       Math.abs(elevation - this.elevation) > 1.85
         ? elevation
         : this.elevation +
           (elevation - this.elevation) * (1 - Math.exp(-s * 13));
     this.globe.position.y = -planetRadius - this.elevation;
-    this.globe.updateMatrixWorld();
+    this.globe.updateMatrix();
+    this.globe.matrixWorld.copy(this.globe.matrix);
     if (!c) {
-      this.ground.selectTiles(this.globe, a, o);
+      this.ground.selectTiles(this.globe, a, o, !!this.take);
       this.showGroundCover(a, o);
     }
     this.light += ((c ? 1 : d.light) - this.light) * (1 - Math.exp(-s * 3));
@@ -627,7 +636,8 @@ class WorldView {
     const a = this.globe,
       i = new Set(),
       c = new Object3D();
-    let d = 0,
+    let feet = 0,
+      d = 0,
       u = 0,
       v = 0;
     const k = (p, E, H, U) => {
@@ -665,27 +675,23 @@ class WorldView {
     y.visible = !t.driving || riding;
     y.scale.setScalar(riding ? 1 : 1.18);
     place(y, r, 0.02);
-    const S = t.aim || t.pull;
-    this.pilot.equip(t.gear, !!t.aim, t.pull && !t.aim ? "gun" : t.weapon);
+    const hand = this.take || this.transit ? null : r.hand;
+    const busy = !!(t.aim || t.pull || r.recoil);
+    this.pilot.equip(t.gear, !!t.aim, hand?.item || null);
     this.pilot.pose(
       r,
       s,
       o,
       r.rot,
-      S ? bearing(r, S) : null,
-      true,
+      hand?.angle ?? null,
+      !!hand?.item,
       r.water,
-      !!S,
+      busy,
       riding,
     );
-    if (r.boost > 0 && !riding) {
-      this.pilot.hips.position.y -= 0.15;
-      this.pilot.chest.rotation.x += 0.54;
-      this.pilot.scarf.rotation.y -= 0.45;
-    }
     y.updateMatrixWorld(true);
     this.mouth = this.pilot.muzzle.getWorldPosition(new Vector3());
-    t.driving &&
+    (t.driving || hand?.item !== "vacuum") &&
       this.mouth.copy(onSurface(r.x, r.z, 1.87).applyMatrix4(a.matrixWorld));
     const $ = this.mouth.clone().project(this.cam);
     this.tip = {
@@ -703,7 +709,7 @@ class WorldView {
     // position for all props, including during large defensive waves.
     const focus = n || r,
       sights = [this.screen(focus.x, focus.z)];
-    if (!n && !this.take) {
+    if (!n && !this.take && !this.transit) {
       for (const u of t.enemies) {
         if (!u.hp || distance(u, r) > 13) continue;
         if (
@@ -720,13 +726,15 @@ class WorldView {
     const R = (p, E) => {
       if (p === n?.moving) return;
       const H = distance(this.focus, p);
-      if (H > Math.max(35, this.vw * 0.61 + 4) && !p.pull) return;
+      if (H > (this.take ? 65 : Math.max(35, this.vw * 0.61 + 4)) && !p.pull)
+        return;
       const U = this.screen(p.x, p.z);
       if (
         (!p.pull &&
           (U.x < -5 * this.px ||
             U.x > this.w + 5 * this.px ||
-            U.y > this.h + 8 * this.px ||
+            U.y > this.h + 5 * this.px ||
+            (!this.take && U.y < -2 * this.px) ||
             (!U.visible && H > 34))) ||
         (E === 1 && H > 22 && !p.pull)
       )
@@ -741,7 +749,15 @@ class WorldView {
       if (!O) {
         if (
           ((O = model(
-            Q === "wreck" ? "lander" : Q === "fridge" ? "capsule" : Q,
+            E === 3
+              ? Q + "Body" + (p.id % 3)
+              : Q === "wreck"
+                ? "lander"
+                : Q === "fridge"
+                  ? "capsule"
+                  : E === 0
+                    ? sceneryShape(p, t.styleSeed)
+                    : p.shape || Q,
           )),
           a.add(O),
           this.props.set(p, O),
@@ -819,6 +835,35 @@ class WorldView {
         ["tree", "palm", "shroom", "worm", "fir"].includes(Q) &&
           (ee += oe * (Q === "tree" ? 0.013 : 0.033));
       }
+      if (Q === "landing") {
+        je = 0.018;
+        for (let i = 0; i < 6; i++) {
+          const ph = (0.52 * o + i / 6) % 1;
+          g(
+            offset(p, 0.91, ph * 6.28),
+            0.165 + 0.69 * ph,
+            0.056 * Math.sin(Math.PI * ph),
+            0x86fff8,
+            2.2,
+          );
+        }
+      }
+      if (Q === "waystone" || Q === "tideLotus") {
+        const flower = Q === "tideLotus";
+        je = flower ? 0.071 + 0.06 * oe : 0.051;
+        Z += flower ? 0.174 * o : 0;
+        b(p, 0.75);
+        for (let j = 0; j < 5; j++) {
+          const q = (0.352 * o + j / 5) % 1;
+          g(
+            offset(p, 0.304 + 0.315 * q, 2.4 * j + o),
+            q * 1.6 + (flower ? 0.306 : 1.19),
+            0.103 * Math.sin(Math.PI * q),
+            flower ? 0xa1fffe : 0xffcc49,
+            2.5,
+          );
+        }
+      }
       if (Q === "blackBox") {
         je = 0.115 + 0.094 * oe;
         Z = o * 0.76;
@@ -851,7 +896,7 @@ class WorldView {
           O.scale.setScalar(Le * (1 - 0.875 * F));
           return;
         }
-        b(p, 0.424);
+        O.castShadow = false;
       }
       if (E === 6) {
         const D = p.remaining / p.count;
@@ -874,13 +919,14 @@ class WorldView {
         }
       }
       if (E === 2) {
+        dressBuilding(O, p, t, model);
         if ((b(p, p.r * 1.34), p.age < 0.56)) {
           const D = p.age / 0.56;
           Le *= 1 - (1 - D) ** 2 * Math.cos(8 * D);
         }
         if (p.kind === "hut") {
           for (let D of O.children)
-            D.material.opacity = (1 - this.light) * 0.93;
+            if (D.isSprite) D.material.opacity = (1 - this.light) * 0.93;
           for (let D = 0; D < 4; D++) {
             const F = (o * 0.429 + D * 0.25) % 1;
             k(
@@ -937,23 +983,30 @@ class WorldView {
           weapon.position.z = 0.28 - wind * 0.46;
         }
       }
+      if (E === 3) {
+        const stride = Math.sin(
+          o * (Q === "bulwark" ? 8.2 : Q === "lancer" ? 13.2 : 10.6) + p.id,
+        );
+        const motion = (O.userData.pace =
+          (O.userData.pace || 0) +
+          ((p.walking ? 1 : 0) - (O.userData.pace || 0)) * Math.min(1, 14 * s));
+        const stepAngle = motion * stride * (p.rush > 0 ? 0.91 : 0.66);
+        O.userData.stepAngle = stepAngle;
+        const wind = p.charge > 0 ? 1 - p.charge / p.windup : 0;
+        if (Q !== "mortar") {
+          ee += stepAngle * 0.095;
+          je += 0.051 * motion * Math.abs(stride) - 0.104 * wind;
+          Z +=
+            stepAngle * 0.081 +
+            (Q === "crab" || Q === "bot"
+              ? 0.48 * wind - (p.release || 0) * 1.39
+              : 0);
+        }
+        b(p, p.boss ? 1.85 : 1.02);
+        if (p.hit > 0) Le *= 1 + 0.61 * p.hit;
+      }
       if (
-        (E === 3 &&
-          (["crab", "lancer", "captain"].includes(Q)
-            ? ((ee = 0.09 * Math.sin(o * 15 + p.x)),
-              (je += 0.092 * Math.abs(Math.sin(o * 9))))
-            : ["bot", "welder", "boss"].includes(p.kind) &&
-              ((je += 0.205 + oe * 0.129), (ee += oe * 0.07)),
-          b(p, p.boss ? 1.97 : 1.079),
-          p.hit > 0 && (Le *= 1 + p.hit),
-          p.charge > 0 &&
-            g(
-              p,
-              p.boss ? 3.67 : 1.93,
-              0.249 + Math.sin(44 * o) * 0.051,
-              16198200,
-            )),
-        E === 4 &&
+        (E === 4 &&
           (b(p, 0.481),
           (Le *= 0.796),
           (ee = Math.sin(o * 14 + p.idx) * (p.walk ? 0.111 : 0.037)),
@@ -989,7 +1042,7 @@ class WorldView {
               ? -0.126
               : p.rush > 0
                 ? 0.24
-                : (p.hit || 0) * 0.8,
+                : (p.release || 0) * 0.97 - (p.hit || 0) * 0.83,
         );
         if (p.hit > 0.073) {
           // Use a brief self-lit finish on the struck unit only.
@@ -1003,6 +1056,18 @@ class WorldView {
         } else O.material = O.userData.paint || O.material;
       }
       O.scale.setScalar(Le);
+      if (E === 0 && p.stretch) O.scale.y *= p.stretch;
+      if (E === 3 && Q !== "mortar") {
+        O.updateMatrix();
+        const foot = this.footPose;
+        for (let side = -1; side <= 1; side += 2) {
+          foot.position.set(0.163 * side, 0.56, 0);
+          foot.rotation.x = side * O.userData.stepAngle;
+          foot.updateMatrix();
+          foot.matrix.premultiply(O.matrix);
+          this.feet.setMatrixAt(feet++, foot.matrix);
+        }
+      }
       O.userData.original && (O.material = O.userData.original);
       if (
         (E === 0 || E === 2 || (vehicleTypes[Q] && !t.driving)) &&
@@ -1015,6 +1080,12 @@ class WorldView {
           "palm",
           "car",
           "ship",
+          "arch",
+          "lodge",
+          "idol",
+          "pine",
+          "amberTree",
+          "mossArch",
           "wreck",
         ].includes(Q);
         const width = Math.max((p.r || 0) + 0.42, tall ? 2.45 : 0.65);
@@ -1040,12 +1111,24 @@ class WorldView {
           O.material.opacity = covered ? 0.17 : 0.14;
         }
       }
+      if (E === 2)
+        for (const part of O.children)
+          if (part.userData.addition) part.material = O.material;
     };
+    for (const u of waystones)
+      if (!(t.paths[u.wood] & (1 << (u.id % 3)))) R(u, 8);
+    for (const u of flowers) if (!(t.tides[u.id] > t.time)) R(u, 8);
     for (const chest of t.caches) if (!chest.taken) R(chest, 8);
-    for (let p of t.decor) R(p, 0);
-    for (let p of t.piles) p.empty || R(p, 6);
-    for (let p of t.loot)
-      (p.pull || Math.abs(p.z - this.focus.z) < 22) && R(p, 1);
+    const range = this.take ? 60 : Math.max(28, this.vw * 0.61 + 5);
+    for (const item of t.nearDecor(this.focus, range)) R(item, 0);
+    for (const pile of t.nearPiles(this.focus, range)) {
+      if (pile.empty) continue;
+      R(pile, 6);
+      if (distance(pile, this.focus) < 7.1)
+        for (const item of t.parts(pile)) if (!item.pull) R(item, 1);
+    }
+    for (const item of t.pulls) R(item, 1);
+    if (!this.take && t.home()) R(t.gate(), 8);
     const visibleFences = new Set();
     const drawFence = (site) => {
       if (
@@ -1122,6 +1205,9 @@ class WorldView {
       g(p, p.y, p.size * clamp(p.t * 3, 0, 1), p.color);
     }
     this.fx = this.fx.filter((p) => p.t > 0);
+    this.feet.count = feet;
+    this.feet.visible = feet > 0;
+    if (feet) this.feet.instanceMatrix.needsUpdate = true;
     this.vapor.count = v;
     this.vapor.instanceMatrix.needsUpdate = true;
     v && (this.vapor.instanceColor.needsUpdate = true);
@@ -1131,6 +1217,7 @@ class WorldView {
     this.shadow.count = d;
     this.shadow.instanceMatrix.needsUpdate = true;
     this.take?.stage(this);
+    this.transit?.stage(this);
     this.r.render(this.scene, this.cam);
   }
 }

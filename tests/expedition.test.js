@@ -47,7 +47,7 @@ test("ridge firing has extra reach and damage and steep banks cannot bury a buil
   const victim = foe(g, "crab", 8.4, -7);
   assert.ok(distance(g.player, victim) > 8.2);
   assert.ok(heightAt(18, -7) - heightAt(8.4, -7) > 3);
-  g.tick(0.02);
+  g.tick(0.15);
   assert.ok(g.player.vantage);
   assert.equal(g.shots[0].damage, 13);
   assert.ok(g.steep({ x: 11, z: -7, r: 2.6, kind: "hut" }));
@@ -93,7 +93,7 @@ test("dashing through a projectile refunds one charge and empowers exactly the n
   assert.equal(g.dash(1, 0), false);
   g.tick(0.27);
   foe(g, "bulwark", 9, 0);
-  g.tick(0.03);
+  g.tick(0.14);
   assert.ok(g.shots[0].heavy);
   assert.equal(g.player.counter, 0);
   assert.ok(g.dash(-1, 0));

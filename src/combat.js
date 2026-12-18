@@ -1,3 +1,4 @@
+import { updateHands } from "./hands.js";
 import { heightAt } from "./terrain.js";
 import { bearing, distance, offset, nearest } from "./planet.js";
 import { weapons, vehicleTypes } from "./equipment.js";
@@ -30,6 +31,9 @@ export function combat(game, emit, hit, fire) {
       ),
       angle = bearing(actor, target);
     if (!ally) {
+      player.swingIndex = (player.swingIndex ?? -1) + 1;
+      player.swingType = player.swingIndex % 3;
+      player.cycle = item.type === 1 ? 0.34 : 0;
       player.empowered = counter;
       if (counter) player.counter = 0;
     }
@@ -40,6 +44,7 @@ export function combat(game, emit, hit, fire) {
         to: { x: to.x, z: to.z },
         ally,
         counter,
+        stroke: ally ? 0 : player.swingType,
       });
     const live = game.enemies.filter((e) => e.hp > 0);
     actor.recoil = item.type === 0 ? 0.38 : 0.19;
@@ -119,9 +124,19 @@ export function combat(game, emit, hit, fire) {
     if (!live.includes(target)) return false;
     const angle = bearing(player, target),
       power = attackPower(game, id);
+    // Keep an automatic attack from interrupting the longer skill follow-through.
+    game.reload = Math.max(game.reload || 0, 0.37);
+    player.swingType = 3;
     player.skillCD = 5.4;
     player.recoil = 0.48;
     game.aim = target;
+    player.hand.angle = angle;
+    if (!player.hand.item) {
+      player.hand.item = player.hand.demand = id;
+      player.hand.amount = 0.37;
+      player.hand.stance = "draw";
+    }
+    player.hand.busyUntil = game.time + 0.97;
     game.moved = true;
     emit("skill", player, id);
     const trace = (from, to) =>
@@ -225,7 +240,8 @@ export function combat(game, emit, hit, fire) {
     player.vantage =
       !!game.aim && player.altitude > heightAt(game.aim.x, game.aim.z) + 1.45;
     game.reload = (game.reload || 0) - dt;
-    if (game.aim && game.reload <= 0)
+    const drawn = updateHands(game, dt);
+    if (drawn && game.aim && game.reload <= 0)
       game.reload = strike(player, game.aim, game.weapon);
   }
   function escort(member, dt) {

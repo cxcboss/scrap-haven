@@ -1,3 +1,4 @@
+import { waystones, completed } from "./routes.js";
 import {
   planetRadius,
   circumference,
@@ -214,7 +215,9 @@ function Ws(e) {
     t.height = 512;
     const s = t.getContext("2d");
     s.drawImage(e.ground.material.map.image, 0, 0, 1024, 512);
-    z0 = s.getImageData(0, 0, 1024, 512).data;
+    const pixels = s.getImageData(0, 0, 1024, 512).data;
+    if (e.ground.material.map.image.width < 2) return pixels;
+    z0 = pixels;
   }
   return z0;
 }
@@ -234,8 +237,9 @@ function drawAtlas(e, t, s, n, r) {
       let R = offset(u, Math.asin($) * planetRadius, Math.atan2(S, y) + v),
         p =
           4 *
-          (Math.min(511, Math.floor((0.5 + R.z / 120) * 512)) * 1024 +
-            Math.floor((0.5 + R.x / 240) * 1024)),
+          (Math.min(511, Math.floor((0.5 + (2 * R.z) / circumference) * 512)) *
+            1024 +
+            Math.floor((0.5 + R.x / circumference) * 1024)),
         E = 4 * ((y + c) * 540 + S + c),
         H = 0.47 + 0.59 * Math.sqrt(1 - $ * $);
       for (let U = 0; U < 3; U++) k.data[E + U] = o[p + U] * H;
@@ -304,7 +308,11 @@ function drawAtlas(e, t, s, n, r) {
     a.stroke();
   }
   a.restore();
-  for (const y of s.piles) y.empty || g(y, "#bbdd70", 3);
+  for (const y of s.piles)
+    if (!y.empty && distance(y, d) < 60) g(y, "#bbdd70", 2.5);
+  for (const site of waystones)
+    if (site.id % 3 === 1)
+      g(site, completed(s, site.wood) ? "#aeff94" : "#ffb51b", 6.4);
   for (const box of s.caches) if (!box.taken) g(box, "#58fcff", 6.1);
   for (const y of s.enemies) y.boss || g(y, "#ed5048", 4);
   for (const y of s.enemies) y.boss && g(y, "#db4037", 11);

@@ -48,7 +48,7 @@ function dummy(x, z, hp = 100) {
 
 test("terrain leaves the starter field and regional sites open, with distinct ridges", () => {
   const world = generateWorld();
-  assert.equal(clearings.length, 12);
+  assert.equal(clearings.length, 24);
   assert.ok(heightAt(7, -15) > heightAt(0, 0) + 1);
   for (const flat of clearings) {
     assert.ok(
@@ -221,12 +221,14 @@ test("each weapon has its own targeting pattern", () => {
     const g = fresh();
     g.equip(id);
     const [front, behind, side, far] = (g.enemies = [
-      dummy(0.01, 1.5),
+      dummy(0.01, 1.88),
       dummy(0, -2.7),
       dummy(2.1, 0.62),
       dummy(0.02, 5),
     ]);
-    g.tick(0.01);
+    g.tick(0.119);
+    assert.equal(g.shots.length, 0);
+    g.tick(0.006);
     switch (id) {
       case "blade":
         assert.ok(front.hp < 100 && side.hp < 100 && behind.hp === 100);

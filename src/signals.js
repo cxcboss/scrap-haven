@@ -1,4 +1,15 @@
-import { clamp, distance, bearing, offset } from "./planet.js";
+import { waystones, flowers } from "./routes.js";
+import {
+  clamp,
+  distance,
+  bearing,
+  offset,
+  groves,
+  grovePoint,
+  forestTrail,
+  lakes,
+  shoreRadius,
+} from "./planet.js";
 import { troops, linkedGuards, captains } from "./army.js";
 const tau = Math.PI * 2;
 const mix = (a, b, t) => a + (b - a) * t;
@@ -18,6 +29,18 @@ function line(c, x, y, a, b, ink, w = 2) {
 }
 // A small, heading-up scope. Use the same geodesics as movement, so contacts
 // do not jump to the opposite side at the edge of the map.
+const banks = lakes.map((l) =>
+  Array.from({ length: 56 }, (_, i) => {
+    const a = (tau * i) / 56;
+    return offset(l, shoreRadius(l, a), a);
+  }),
+);
+const tracks = groves.map((w) =>
+  Array.from({ length: 36 }, (_, i) => {
+    const z = w.r * ((2 * i) / 35 - 1);
+    return grovePoint(w, z, forestTrail(w, z));
+  }),
+);
 export function radar(canvas, game) {
   const c = canvas.getContext("2d"),
     p = game.player;
@@ -25,6 +48,36 @@ export function radar(canvas, game) {
   c.save();
   c.translate(80, 80);
   circle(c, 0, 0, 80, "#0a2534");
+  c.save();
+  c.beginPath();
+  c.arc(0, 0, 78, 0, tau);
+  c.clip();
+  function trace(points) {
+    c.beginPath();
+    for (const pos of points) {
+      const angle = bearing(p, pos) - p.heading,
+        r = distance(p, pos) * 3.27;
+      c.lineTo(Math.sin(angle) * r, Math.cos(angle) * r);
+    }
+  }
+  for (const l of lakes)
+    if (Math.abs(p.z - l.z) < l.r + 26 && distance(p, l) < l.r + 26) {
+      trace(banks[l.id]);
+      c.closePath();
+      c.fillStyle = "#18678d";
+      c.fill();
+      c.strokeStyle = "#43d1ce";
+      c.lineWidth = 1.61;
+      c.stroke();
+    }
+  for (const w of groves)
+    if (Math.abs(p.z - w.z) < w.r + 26 && distance(p, w) < w.r + 26) {
+      trace(tracks[w.id]);
+      c.strokeStyle = "#f7bc6180";
+      c.lineWidth = 5;
+      c.stroke();
+    }
+  c.restore();
   for (let i = 0; i <= 4; i++) {
     c.strokeStyle = "#a2f5ec33";
     c.lineWidth = 1.5;
@@ -41,10 +94,6 @@ export function radar(canvas, game) {
       r = Math.min(70, d * 3.27),
       x = Math.sin(theta) * r,
       y = Math.cos(theta) * r;
-    if (kind === "water") {
-      circle(c, x, y, size * 2.36, "#32b5ef44");
-      return;
-    }
     if (kind === "pin") {
       c.save();
       c.translate(x, y);
@@ -57,14 +106,24 @@ export function radar(canvas, game) {
     circle(c, x, y, size, color);
   }
   for (const o of game.caches) {
-    draw(o, "", 5.2, 23, "water");
     if (!o.taken) draw(o, "#53f4ff", 4.4, 23, "pin");
   }
-  for (const o of game.piles)
+  for (const u of waystones)
+    if (!(game.paths[u.wood] & (1 << (u.id % 3))))
+      draw(u, "#ffcd42", 4.5, 33, "pin");
+  for (const u of flowers)
+    if (!(game.tides[u.id] > game.time)) draw(u, "#a2fff8", 3.41, 22);
+  for (const o of game.nearPiles(p, 23))
     if (!o.empty && Math.abs(o.z - p.z) < 23) draw(o, "#72bc95", 2.86, 21);
   if (game.home()) draw(game.home(), "#fffac6", 5, Infinity, "pin");
   for (const o of game.enemies)
-    draw(o, o.boss ? "#ffa25a" : "#ff5464", o.boss ? 7 : 4.76, 28);
+    draw(
+      o,
+      o.boss ? "#ffa25a" : troops[o.kind].tint,
+      o.boss ? 6 : 3.95,
+      28,
+      "pin",
+    );
   if (game.raid) {
     if (game.raid.left && game.raid.next < 5) {
       const site = offset(game.home(), 12, game.raid.bearing);
@@ -76,6 +135,17 @@ export function radar(canvas, game) {
   }
   if (game.marker && !game.raid)
     draw(game.marker, "#ffd45c", 4.81, Infinity, "pin");
+  const north = Math.PI - p.heading;
+  c.font = "bold 21px sans-serif";
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  c.lineWidth = 4;
+  c.strokeStyle = "#17282e";
+  c.fillStyle = "#ffe9ae";
+  const nx = 64 * Math.sin(north),
+    ny = 64 * Math.cos(north);
+  c.strokeText("N", nx, ny);
+  c.fillText("N", nx, ny);
   c.rotate(-p.rot + p.heading + Math.PI);
   c.fillStyle = "white";
   c.beginPath();
@@ -180,61 +250,60 @@ export class Signals {
         ctx.strokeText(txt, b.x, b.y - size - 13);
         ctx.fillText(txt, b.x, b.y - size - 13);
       }
-      if (u.kind === "captain") drawRing(u, 1.25, "#ff577b", 2, "#d92a4a33");
-      if (u.rallied) drawRing(u, 0.48, "#ff805873", 1.5);
       if (u.charge <= 0 || !u.lock) continue;
       const progress = 1 - u.charge / u.windup;
+      ctx.save();
+      ctx.globalAlpha = 0.38 + 0.55 * progress;
       if (u.kind === "crab" || u.kind === "bulwark") {
-        drawRing(
-          u,
-          u.radius,
-          "#ff7155",
-          2,
-          "rgba(255,47,23," + (0.11 + 0.19 * progress) + ")",
-        );
-        drawRing(u, u.radius * progress, "#ffdf98", 1.7);
+        drawRing(u, u.radius, "#ffa269ba", 1.25, "#df592217");
+        drawRing(u, u.radius * (0.5 + 0.5 * progress), "#ffde9aaa", 1);
       } else if (u.kind === "lancer") {
         const b = project(u.lock);
-        ctx.save();
         ctx.translate(a.x, a.y);
         ctx.rotate(Math.atan2(b.y - a.y, b.x - a.x));
         const len = Math.hypot(a.x - b.x, a.y - b.y),
-          w = k * 0.73;
-        ctx.fillStyle = "#f61e394f";
+          w = k * 0.69;
+        const fade = ctx.createLinearGradient(0, 0, len, 0);
+        fade.addColorStop(0, "#de661846");
+        fade.addColorStop(0.72, "#ff984e26");
+        fade.addColorStop(1, "#ff984e00");
+        ctx.fillStyle = fade;
         ctx.fillRect(0, -w, len, w * 2);
-        ctx.fillStyle = "#ff62266b";
-        ctx.fillRect(0, -w, len * progress, w * 2);
-        for (const h of [-w, w]) line(ctx, 0, h, len, h, "#ffcc80", 1.7);
-        for (let x = (v.time * 67) % 30; x < len - 10; x += 30)
-          for (const h of [-1, 1])
-            line(ctx, x, h * w * 0.41, x + 8, 0, "#fff1bd", 2.5);
-        ctx.restore();
+        for (const h of [-1, 1]) {
+          line(ctx, 0, h * w, len, h * w, "#f898578d", 1.2);
+          line(
+            ctx,
+            len * progress - 9,
+            h * w * 0.52,
+            len * progress + 1,
+            0,
+            "#ffefbc",
+            1.7,
+          );
+        }
       } else {
         const b = project(u.lock, 0.85),
-          c = project(u, 1.07);
-        line(ctx, c.x, c.y, b.x, b.y, "#ff294d45", 6);
-        ctx.setLineDash([7, 6]);
-        line(ctx, c.x, c.y, b.x, b.y, "#ff3754", 2.1);
-        ctx.setLineDash([]);
-        circle(ctx, b.x, b.y, 4, "#fff8af");
+          c = project(u, 1.12);
+        ctx.setLineDash([4, 7]);
+        line(ctx, c.x, c.y, b.x, b.y, "#ffe1a0bf", 1.25);
+        circle(ctx, b.x, b.y, 2.37, "#ffecad");
       }
+      ctx.restore();
     }
     for (const q of game.hazards) {
       const a = project(q);
       if (!a.visible) continue;
       const t = 1 - q.time / q.lifetime;
-      drawRing(q, q.r, "#ffe3a0", 2.5, "#f0253752");
-      drawRing(q, q.r * t, "#ff655b", 2, "#fb2b47a9");
+      drawRing(q, q.r, "#ffc589a3", 1.55, "#f06b2928");
+      drawRing(q, q.r * t, "#ffe0a1c7", 1.5, "#d847221c");
       if (q.artillery) {
         const b = project(q.origin, 1.82),
           x = mix(b.x, a.x, t),
           y = mix(b.y, a.y, t) - 4 * k * Math.sin(Math.PI * t);
-        circle(ctx, x, y, k * 0.36, "#fe7d5459");
-        circle(ctx, x, y, k * 0.207, "#ff476b");
-        circle(ctx, x, y, k * 0.113, "#fff2a0");
-        const r = k * (1.34 - t * 0.51);
-        line(ctx, a.x, a.y - r * 0.43, a.x, a.y + r * 0.12, "#fffadb", 3);
-        circle(ctx, a.x, a.y + r * 0.34, 2.1, "#fffadb");
+        circle(ctx, a.x, a.y, k * (0.082 + 0.205 * t), "#66341b75");
+        circle(ctx, x, y, k * 0.269, "#39293c");
+        circle(ctx, x - 0.025 * k, y - 0.041 * k, k * 0.209, "#92675b");
+        circle(ctx, x - 0.085 * k, y - 0.087 * k, k * 0.091, "#e9ae81");
       }
     }
     if (game.mods.shield && player.shieldWait === 0)

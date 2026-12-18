@@ -47,7 +47,7 @@ const plans = {
       cost: [24, 2],
       name: "招募天线",
       en: "Beacon",
-      desc: "呼叫新住客，也会招来追兵",
+      desc: "呼叫新住客，信标会引来部族",
       tip: "Call survivors. Beware of pursuit!",
     },
     forge: {
@@ -101,6 +101,7 @@ const plans = {
 function damage(e, t) {
   e.hp = Math.max(0, e.hp - t);
   e.hit = 0.172;
+  e.barTime = 1.27;
 }
 function upgradeCost(e) {
   return [Math.round(plans[e.kind].cost[0] * e.level * 0.81), e.level];

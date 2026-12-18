@@ -1,3 +1,7 @@
+import { upgrades } from "./fort.js";
+import { waystones, completed, progress, routeLabel } from "./routes.js";
+import { Transit } from "./transit.js";
+import { emptyHands } from "./hands.js";
 import { Signals, radar } from "./signals.js";
 import { relics, optionsFor } from "./relics.js";
 import { troops, linkedGuards, captains } from "./army.js";
@@ -18,6 +22,7 @@ import {
   offset,
   step,
   transport,
+  groves,
   zones,
   nearest,
 } from "./planet.js";
@@ -67,7 +72,7 @@ let options = {
   en: !navigator.language.startsWith("zh"),
 };
 try {
-  Object.assign(options, JSON.parse(readStore("v4-opts")));
+  Object.assign(options, JSON.parse(readStore("v5-opts")));
 } catch {}
 const sound = new Sound(options),
   tr = (e, t) => (options.en ? t : e),
@@ -95,7 +100,7 @@ let game,
   ui,
   dirty = true;
 try {
-  game = createGame(readStore("v4"), feedback);
+  game = createGame(readStore("v5"), feedback);
 } catch {
   game = createGame(null, feedback);
 }
@@ -112,7 +117,7 @@ try {
     e
   );
 }
-const save = () => writeStore("v4", game.snapshot()),
+const save = () => writeStore("v5", game.snapshot()),
   movie = new Cinematic(
     view,
     sound,
@@ -131,6 +136,7 @@ const save = () => writeStore("v4", game.snapshot()),
     },
     game,
   );
+const transit = new Transit(view, game, sound);
 function playStory(e = false) {
   closePanel();
   interfaceRoot.hidden = true;
@@ -172,7 +178,7 @@ function renderHUD() {
  <button id="test-flag" class="slab" data-act="pause"></button><div id="space"></div>${roundButton("map", "M", "map", "lime", tr("地图", "Map"))}${roundButton("pause", "Esc", "pause", "", tr("暂停", "Pause"))}</div>
  <button id="mission" class="row" data-act="goal"></button>
  <div id="field-state"></div>
- <div id="combo" hidden></div><div id="raid-meter" hidden></div>
+ <div id="combo" hidden></div><button id="raid-meter" data-act="volley" hidden></button>
  <button data-act="mods" id="mod-alert" hidden></button>
  <div id="clock"><strong id="sector"></strong><div><span id="suns"><i></i><i></i></span><b></b></div><span id="weather"></span></div>
  <div id="cabin" hidden></div><div id="hint"></div><div id="notice" hidden></div><div id="zone" hidden></div>
@@ -231,6 +237,10 @@ function renderHUD() {
     "吸走周围废品，震飞敌人",
     "Collect scrap & repel enemies",
   );
+  byId("return").insertAdjacentHTML(
+    "beforeend",
+    '<span id="home-dist"></span>',
+  );
   byId("return").title = tr("返回营地", "Return to haven");
   byId("build").title = tr("自由搭建", "Build anywhere");
   dirty = true;
@@ -281,7 +291,9 @@ function feedback(e, t, s) {
     i = (d, u, v) => {
       r && view.emit(t, d, u, v);
     },
-    c = (d, u) =>
+    c = (d, u) => {
+      if (!r) return;
+      if (ripples.length >= 7) ripples.shift();
       ripples.push({
         x: t.x,
         z: t.z,
@@ -289,8 +301,36 @@ function feedback(e, t, s) {
         r: u,
         c: d,
       });
+    };
   if (r) signals.add(e, t, s);
   switch (((dirty = true), e)) {
+    case "volley":
+      i(0xffbd49, 42, 8);
+      c("#ffe89d", 5.5);
+      sound.punch("nova");
+      a(0.22);
+      floatText(t, tr("齐射", "VOLLEY") + " ×" + s, "#ffe079", 2.56);
+      break;
+    case "repair":
+      c("#a3ffbf", t.r);
+      break;
+    case "bloom":
+      i(0x99fffa, 21, 4);
+      c("#aefeff", 1.76);
+      sound.play("vac", -5);
+      break;
+    case "trail":
+      i(0xffc454, 31, 4);
+      c("#ffe976", 2.22);
+      sound.play("build", -4);
+      if (completed(game, s.id))
+        notice(label(s) + tr(" · 已解锁地图传送", " · Fast travel unlocked"));
+      else
+        notice(
+          label(s) + tr(" · 路标 ", " · Cairns ") + progress(game, s.id) + "/3",
+          1.25,
+        );
+      break;
     case "target":
       sound.play("snap", -9);
       break;
@@ -383,7 +423,7 @@ function feedback(e, t, s) {
       if (s.cores) floatText(player, "◆ +" + s.cores, "#79ffed", 0.8);
       break;
     case "ambush":
-      banner(tr("追击小队  × ", "Hunter squad  × ") + s);
+      notice(tr("部族伏击  × ", "Ambush  × ") + s, 1.2);
       sound.play("alert", -10);
       break;
     case "coin":
@@ -524,15 +564,15 @@ function feedback(e, t, s) {
       banner(
         game.raid.final
           ? tr("发射倒计时 · 守住营地", "Launch sequence · Defend home")
-          : tr("信号暴露，拦截追兵！", "Signal detected! Defend the camp!"),
+          : tr("信标亮起，部族来袭！", "Signal detected! Defend the camp!"),
       );
       sound.play("alert", -6);
       break;
     case "shoot":
       o("fire", t === player ? -5 : -10);
       break;
-    case "laser":
-      o("fire", -14);
+    case "loose":
+      sound.punch("bow");
       break;
     case "hit":
       o("clank", -12);
@@ -545,12 +585,24 @@ function feedback(e, t, s) {
         } else if (t.hp <= 0) {
           hitStop = Math.max(hitStop, 0.027);
         }
-        floatText(
-          t,
-          t.heavy ? "✦ " + s : s,
-          t.heavy ? "#78fff0" : "#fff8cd",
-          t.boss ? 1.13 : 0,
-        );
+        const recent = numbers.find((v) => v.hit === t.id && v.t > 0.64);
+        if (recent) {
+          recent.damage += Number(s);
+          recent.text = (t.heavy ? "✦ " : "") + recent.damage;
+        } else if (
+          t.heavy ||
+          t.boss ||
+          t === game.aim ||
+          numbers.filter((v) => v.hit).length < 3
+        ) {
+          floatText(
+            t,
+            t.heavy ? "✦ " + s : s,
+            t.heavy ? "#78fff0" : "#fff8cd",
+            t.boss ? 1.13 : 0,
+          );
+          Object.assign(numbers.at(-1), { hit: t.id, damage: Number(s) });
+        }
       }
       break;
     case "block":
@@ -693,7 +745,11 @@ function drawOverlay(e) {
       pt.y > 0 &&
       pt.y < view.h
     ) {
-      if (!u.boss && u.hp === u.max && !u.charge && !u.wave && !u.roaming)
+      if (
+        !u.boss &&
+        !(u.barTime > 0) &&
+        !(u.id === game.focusId && game.time < game.markTime)
+      )
         continue;
       t(pt.x, pt.y, u.boss ? 78 : 31, u.hp / u.max, troops[u.kind].tint);
     }
@@ -708,7 +764,7 @@ function drawOverlay(e) {
     let a = game.home(),
       i = view.screen(a.x, a.z, 4.62);
     i.visible &&
-      t(i.x, i.y, 85, game.raid.shield / (115 + a.level * 36), "#6bfcff");
+      t(i.x, i.y, 85, game.raid.shield / game.maxBarrier(), "#6bfcff");
   }
   for (const a of [numbers, ripples, transfers])
     for (let i = a.length - 1; i >= 0; i--) {
@@ -730,7 +786,8 @@ function drawOverlay(e) {
           ctx.font =
             "1000 " +
             Math.round(
-              (16 + Math.sin(4 * d) * 4) * clamp(view.px / 32, 0.84, 1.22),
+              ((c.hit ? 13 : 16) + Math.sin(4 * d) * 3) *
+                clamp(view.px / 32, 0.84, 1.22),
             ) +
             "px Arial";
           ctx.textAlign = "center";
@@ -742,7 +799,8 @@ function drawOverlay(e) {
           ctx.fillText(c.text, v, k);
         } else if (a === ripples) {
           const v = (1 - c.t ** 2) * c.r * view.px;
-          ctx.lineWidth = 8 * c.t;
+          ctx.globalAlpha *= 0.34 + 0.39 * c.t;
+          ctx.lineWidth = 1 + 3 * c.t;
           ctx.beginPath();
           ctx.strokeStyle = c.c;
           ctx.ellipse(u.x, u.y, v, v * 0.656, 0, 0, 6.29);
@@ -926,7 +984,8 @@ function refreshHUD() {
   const e = climate(game),
     t = objective(game);
   if (!game.inside) radar(byId("scope"), game);
-  setText("sector", label(e.area));
+  const placeName = label(routeLabel(game, e.area));
+  setText("sector", placeName);
   byId("xpbar").style.setProperty(
     "--xp",
     game.sandbox || game.level === 6
@@ -952,7 +1011,7 @@ function refreshHUD() {
       : tr("最后一批", "Final push");
     const shield = Math.max(
       0,
-      Math.ceil((100 * raid.shield) / (115 + game.home().level * 36)),
+      Math.ceil((100 * raid.shield) / game.maxBarrier()),
     );
     setText(
       "raid-meter",
@@ -965,28 +1024,51 @@ function refreshHUD() {
         "   ·   " +
         left,
     );
+    meter.classList.toggle("primed", raid.rally === 6);
+    meter.dataset.volley =
+      raid.rally === 6
+        ? tr("烽火齐射  T", "Volley  T")
+        : tr("齐射  ", "Volley  ") + raid.rally + "/6";
     meter.style.setProperty("--armor", shield + "%");
   }
   const state = byId("field-state");
   const stateLine = player.vantage
     ? tr("高地  +32% 伤害", "Height  +32% DMG")
     : player.water > 0.3
-      ? tr("潮汐  冲刺加速恢复", "Tide  Dash recharge")
-      : player.counter > 0
-        ? tr("反击就绪", "Counter ready")
-        : game.combat && !game.raid
-          ? tr("敌袭  ·  ", "Ambush  ·  ") +
-            game.enemies.filter((o) => o.roaming || distance(player, o) < 15)
-              .length
-          : game.mods.shield && !player.shieldWait
-            ? tr("潮汐护盾", "Tidal shield")
-            : "";
+      ? placeName +
+        " · " +
+        (game.time < player.tideUntil
+          ? tr("踏浪加速", "Surf")
+          : player.deep > 0.46
+            ? tr("深水", "Deep")
+            : tr("浅滩", "Shallows"))
+      : player.wood != null
+        ? placeName +
+          " · " +
+          (completed(game, player.wood)
+            ? tr("已通行", "Open")
+            : progress(game, player.wood) + "/3")
+        : player.counter > 0
+          ? tr("反击就绪", "Counter ready")
+          : game.combat && !game.raid
+            ? tr("敌袭  ·  ", "Ambush  ·  ") +
+              game.enemies.filter((o) => o.roaming || distance(player, o) < 15)
+                .length
+            : game.mods.shield && !player.shieldWait
+              ? tr("潮汐护盾", "Tidal shield")
+              : game.home() && distance(player, game.home()) > 12
+                ? placeName
+                : "";
   state.hidden = !hudFree || !stateLine || !!game.raid;
   setText("field-state", stateLine);
-  byId("mod-alert").hidden = !game.shards || !hudFree;
+  const earned = game.plans > 0 && !game.raid;
+  byId("mod-alert").hidden = !(earned || game.shards) || !hudFree;
+  byId("mod-alert").dataset.act = earned ? "fort" : "mods";
   setText(
     "mod-alert",
-    tr("黑匣子改装", "Mod ready") + " ×" + game.shards + "  ›",
+    earned
+      ? tr("营地新图纸", "Fortify") + " ×" + game.plans + "  ›"
+      : tr("黑匣子改装", "Mod ready") + " ×" + game.shards + "  ›",
   );
   byId("dash").classList.toggle("spent", player.charges === 0);
   for (const [index, cell] of [...byId("cells").children].entries()) {
@@ -1070,6 +1152,8 @@ function refreshHUD() {
   );
   byId("workers").querySelector("span").textContent =
     tr("小队", "Squad") + (game.jobs[1] ? " ×" + game.jobs[1] : "");
+  if (game.home())
+    setText("home-dist", Math.round(distance(player, game.home())) + "m");
   byId("return").hidden = !game.home() || distance(player, game.home()) < 8;
   byId("workers").classList.toggle(
     "hot",
@@ -1110,13 +1194,16 @@ function refreshHUD() {
       game.energy >= 100
         ? tr("脉冲已过载 · 引爆清场", "Trigger your charged pulse")
         : tr(
-            "点敌人放战技 · 冲刺穿过红区",
+            "点敌人放战技 · 冲刺闪避",
             "Tap enemy for skill · Dash through danger",
           );
   else if (t === "cache")
-    r = tr("湖心水晶可改装装备", "Lake crystals unlock upgrades");
+    r = tr("水莲加速 · 湖心有黑匣子", "Lake crystals unlock upgrades");
   else if (t === "start")
-    r = tr("守住三批追兵，取得返航坐标", "Survive three attacks to trace home");
+    r = tr(
+      "击退三批部族战士，取得返航坐标",
+      "Survive three attacks to trace home",
+    );
   else if (!game.moved && t === "collect")
     r = tr(
       "点废品堆自动走近，吸取后拆解",
@@ -1132,7 +1219,7 @@ function refreshHUD() {
       "%  ·  " +
       (links.length
         ? tr("击破紫线护卫", "Break links") + " ×" + links.length
-        : tr("躲开红区", "Evade red zones"));
+        : tr("避开落点", "Dodge impacts"));
   }
   setText("hint", placement ? "" : r);
   const [o, a] = interaction(),
@@ -1481,9 +1568,15 @@ function showBuilding(e) {
     `<img width="113" src="${thumbnail(e.kind)}"><br>${tr(t.desc, t.tip)}
  <p>${tr(
    ...{
-     hut: ["升级提升治疗与护盾", "Improve healing and shield"],
+     hut: [
+       "升级增加 36 点护盾和 1 个齐射目标，提升治疗速度",
+       "Upgrade for 36 shield, 1 extra volley target and faster healing",
+     ],
      mill: ["升级加快拆解", "Salvage faster"],
-     tower: ["升级提升射速与火力", "Faster, harder hits"],
+     tower: [
+       "升级提升射速与火力。营地 14 米内可协同齐射",
+       "Upgrade firepower. Join volleys within 14 m of camp",
+     ],
      farm: ["升级加快生长", "Grow food faster"],
      wall: [
        "半径 " +
@@ -1620,6 +1713,30 @@ function showCrew() {
   );
 }
 function showMap(e = false) {
+  const destinations = groves.filter((w) => completed(game, w.id));
+  const target = nearest(
+    player,
+    waystones,
+    Infinity,
+    (w) => !(game.paths[w.wood] & (1 << (w.id % 3))),
+  );
+  const routes =
+    (target
+      ? '<div class="row">' +
+        action(
+          "seek-stone",
+          tr("追踪路标", "Track cairn") + " · " + label(groves[target.wood]),
+          "sea",
+        ) +
+        "</div>"
+      : "") +
+    (destinations.length
+      ? '<div class="jump-links">' +
+        destinations
+          .map((w) => action("jump-" + w.id, label(w), "gold"))
+          .join("") +
+        "</div>"
+      : "");
   game.inside ||
     (panel(
       "map",
@@ -1627,7 +1744,9 @@ function showMap(e = false) {
       `
  <div class="row">${action("flip", e ? tr("回到正面", "Near side") : tr("查看背面", "Far side"), "sea")}</div>
  <canvas id="atlas" width="540" height="540"></canvas>
- <small>${label(climate(game).area)}　${tr("黄圈建造区 · 蓝点黑匣子 · 红圈首领", "Gold clearings · Blue caches · Red bosses")}</small>
+ <small>${label(routeLabel(game, climate(game).area))}　${tr("黄圈建造区 · 蓝点黑匣子 · 红圈首领", "Gold clearings · Blue caches · Red bosses")}</small>
+ <small>${tr("集齐一条林道的 3 块路标，解锁该地传送。金点为林道，绿点为已开通。", "Find 3 cairns on a gold trail to unlock fast travel. Open trails turn green.")}</small>
+ ${routes}
  <div class="row">${action("mods", tr("黑匣子改装", "Black box mods"), "violet", "R")}</div>
  ${game.vehicle && !game.driving ? '<div class="row">' + action("find-car", tr("找车", "Locate vehicle"), "sea") + "</div>" : ""}
  <div class="row">${action("unmark", tr("取消标记", "Clear pin"), "sea")}${game.home() ? action("return", icon("home") + tr("回家", "Recall"), "gold", "H") : ""}</div>`,
@@ -1638,29 +1757,104 @@ function showMap(e = false) {
       closePanel();
     }));
 }
-function recall() {
-  let e = game.home();
-  e &&
-    (closePanel(),
-    game.driving && game.ride(),
-    Object.assign(player, game.free(e, 0.46, 3.49), {
+function travelTo(point, heading, animate) {
+  if (!point || transit.active || game.inside) return;
+  closePanel();
+  stopInput();
+  if (game.driving) game.ride();
+  const dest = { x: point.x, z: point.z };
+  const arrive = () => {
+    Object.assign(player, dest, {
       vx: 0,
       vz: 0,
-      heading: e.rot + 0.32,
+      heading,
       boost: 0,
       water: 0,
-    }),
-    (view.ready = false),
-    view.emit(player, 7929306, 34),
-    sound.play("vac"),
-    (game.dest = game.waypoint = null));
+      lake: null,
+      wood: null,
+      windUntil: 0,
+      tideUntil: 0,
+      trail: 1,
+      deep: 0,
+      hand: emptyHands(),
+      rot: heading - 0.26,
+    });
+    for (const u of game.pulls) delete u.pull;
+    game.pulls.length = 0;
+    game.pull = null;
+    game.aim = game.dest = game.waypoint = null;
+    game.focusId = 0;
+    game.shots = game.shots.filter((s) => !s.bad || distance(s, dest) > 1);
+    view.ready = false;
+    view.pilot.facing = view.pilot.gaze = player.rot;
+    view.pilot.aim = view.pilot.speed = 0;
+  };
+  if (
+    !animate ||
+    matchMedia("(prefers-reduced-motion: reduce)").matches ||
+    distance(player, dest) < 1
+  ) {
+    arrive();
+    view.emit(player, 0x78fdda, 28);
+    sound.play("vac");
+    return;
+  }
+  numbers.length =
+    pickups.length =
+    signals.bits.length =
+    impacts.effects.length =
+    transfers.length =
+    ripples.length =
+      0;
+  interfaceRoot.hidden = true;
+  transit.start(dest, heading, arrive, () => {
+    interfaceRoot.hidden = false;
+    stopInput();
+    dirty = true;
+    lastFrame = performance.now();
+    save();
+  });
+}
+function recall(animate = false) {
+  const base = game.home();
+  if (base) travelTo(game.gate(), base.rot + 0.32, animate);
+}
+function showFort() {
+  panel(
+    "fort",
+    tr("守城奖赏 · 加固营地", "Defense reward"),
+    "<p>" +
+      tr(
+        "每次胜利可选一项永久加固，最多获得六张图纸。",
+        "Earn a permanent improvement for each of your first six defenses.",
+      ) +
+      "</p>" +
+      Object.entries(upgrades)
+        .map(
+          ([id, [cn, en, desc, tip, model]]) =>
+            '<button class="craft fort-card" data-act="fort-' +
+            id +
+            '" ' +
+            (game.fort[id] >= 2 ? "disabled" : "") +
+            '><img src="' +
+            thumbnail(model) +
+            '"><span>' +
+            tr(cn, en) +
+            "　" +
+            game.fort[id] +
+            "/2<small>" +
+            tr(desc, tip) +
+            "</small></span></button>",
+        )
+        .join(""),
+  );
 }
 function briefRaid() {
   const squad = ["lancer", "bulwark", "mortar", "welder"];
   const desc = [
-    tr("横向闪开红色冲锋线", "Dodge across the charge lane"),
+    tr("横向闪过冲锋", "Dodge across the charge lane"),
     tr("绕到背后，或用脉冲破防", "Flank it or use a pulse"),
-    tr("离开红圈，追击后排", "Leave the circle and hunt it down"),
+    tr("避开落石，先攻后排", "Leave the circle and hunt it down"),
     tr("点选施放战技，打断治疗", "Focus it to stop healing"),
   ];
   panel(
@@ -1668,8 +1862,8 @@ function briefRaid() {
     tr("营地保卫战", "Hold the beacon"),
     '<p class="briefing">' +
       tr(
-        "通讯器需要锁定返航坐标。信标一开，三批追兵会从不同方向攻来。守住蓝色护盾，优先处理远处的炮车。",
-        "Keep the beacon alive through three attacks to trace a way home. Hunt the mortars first.",
+        "信标的光惊动了山谷部族。守住营地，给飞船争取定位时间。点按护盾条或按 T 齐射，优先打击投石车。每击退 6 人再充满一次。",
+        "Keep the beacon alive through three attacks to trace a way home. Tap the shield or press T for a volley. Repel six to recharge.",
       ) +
       "</p>" +
       '<div class="intel">' +
@@ -1773,7 +1967,7 @@ function followQuest() {
   }
   if (e === "recycle") return showBag();
   if (e === "pin") game.waypoint = null;
-  else if (e === "defend") recall();
+  else if (e === "defend") recall(true);
   else if (e === "start") briefRaid();
   else if (["hut", "tower", "wall", "shuttle"].includes(e)) {
     if (!game.enough(plans[e].cost)) return showBuild();
@@ -1826,7 +2020,54 @@ function dispatch(e) {
       }
       return;
     }
+    if (e === "fort") return showFort();
+    if (e.startsWith("fort-")) {
+      if (game.upgradeFort(e.slice(5))) {
+        closePanel();
+        save();
+        notice(
+          tr("营地已加固 · ", "Camp upgraded · ") + tr(...upgrades[e.slice(5)]),
+        );
+      }
+      return;
+    }
+    if (e === "volley") {
+      if (game.raid && !game.volley())
+        notice(
+          game.raid.rally < 6
+            ? tr("再击退 ", "Repel ") +
+                (6 - game.raid.rally) +
+                tr(" 人即可齐射", " more to rally")
+            : tr("等待敌军进入射程", "Wait for attackers"),
+          1,
+        );
+      return;
+    }
     if (e === "mods") return showMods();
+    if (e === "seek-stone") {
+      const u = nearest(
+        player,
+        waystones,
+        Infinity,
+        (w) => !(game.paths[w.wood] & (1 << (w.id % 3))),
+      );
+      if (u) game.waypoint = { x: u.x, z: u.z };
+      closePanel();
+      return;
+    }
+    if (e.startsWith("jump-")) {
+      const id = Number(e.slice(5));
+      if (game.combat || game.raid)
+        return notice(tr("脱离战斗后可传送", "Leave combat to travel"));
+      if (completed(game, id)) {
+        const site = waystones[id * 3 + 1];
+        const point = game.blocked(site, 0.49)
+          ? game.free(site, 0.49, 2)
+          : site;
+        travelTo(point, 0, true);
+      }
+      return;
+    }
     if (e === "seek-cache") {
       const buoy = nearest(player, game.caches, Infinity, (o) => !o.taken);
       if (buoy) {
@@ -1884,7 +2125,7 @@ function dispatch(e) {
     if (e.startsWith("toggle-")) {
       const t = e.slice(7);
       options[t] = !options[t];
-      writeStore("v4-opts", JSON.stringify(options));
+      writeStore("v5-opts", JSON.stringify(options));
       showPause();
       return;
     }
@@ -1898,7 +2139,7 @@ function dispatch(e) {
           )[0];
       game.assign(s ? n : t, s ? t : n);
       options.assigned = true;
-      writeStore("v4-opts", JSON.stringify(options));
+      writeStore("v5-opts", JSON.stringify(options));
       showCrew();
       return;
     }
@@ -2003,7 +2244,7 @@ function dispatch(e) {
         break;
       case "language":
         options.en = !options.en;
-        writeStore("v4-opts", JSON.stringify(options));
+        writeStore("v5-opts", JSON.stringify(options));
         D0 = "";
         O0 = 0;
         renderHUD();
@@ -2025,7 +2266,7 @@ function dispatch(e) {
         );
         break;
       case "erase":
-        if (!writeStore("v4", createGame().snapshot()))
+        if (!writeStore("v5", createGame().snapshot()))
           return notice(tr("存档写入失败", "Cannot write save"));
         erasing = true;
         location.reload();
@@ -2102,7 +2343,7 @@ function dispatch(e) {
         showGear();
         break;
       case "return":
-        recall();
+        recall(true);
         break;
       case "next":
       case "raid":
@@ -2305,7 +2546,7 @@ function pointerUp(e) {
       else {
         let r = nearest(
           s,
-          game.piles,
+          game.nearPiles(s, 4),
           2.95,
           (o) => !o.empty && distance(s, o) < o.r + 0.78,
         );
@@ -2320,7 +2561,7 @@ for (const e of ["pointercancel", "pointerup", "lostpointercapture"])
   canvas.addEventListener(e, pointerUp);
 // Touch browsers only synthesize a click for the first finger. Fire combat
 // actions on press so the left thumb can keep steering with pointer capture.
-const directActions = new Set(["skill", "dash", "blast"]);
+const directActions = new Set(["skill", "dash", "blast", "volley"]);
 interfaceRoot.addEventListener("pointerdown", (e) => {
   const id = e.target.closest("[data-act]")?.dataset.act;
   if (
@@ -2343,6 +2584,11 @@ interfaceRoot.addEventListener("click", (e) => {
 window.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
   const t = e.code;
+  if (transit.active) {
+    e.preventDefault();
+    if (["Space", "Escape"].includes(t)) transit.finish();
+    return;
+  }
   if (
     (["Space", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(t) &&
       e.preventDefault(),
@@ -2419,6 +2665,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   const s = {
+    KeyT: "volley",
     KeyJ: "skill",
     ShiftLeft: "dash",
     ShiftRight: "dash",
@@ -2469,6 +2716,11 @@ function frame(e) {
   hitStop = Math.max(0, hitStop - realTime);
   if (((lastFrame = e), movie.active)) {
     document.hidden || movie.draw(elapsed);
+    requestAnimationFrame(frame);
+    return;
+  }
+  if (transit.active) {
+    if (!document.hidden) transit.draw(elapsed);
     requestAnimationFrame(frame);
     return;
   }

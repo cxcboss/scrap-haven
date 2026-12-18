@@ -43,12 +43,26 @@ export const relics = {
     "Turrets and escorts deal +15% damage",
     "crew",
   ],
+  tide: [
+    "破浪鳍",
+    "Hydrofin",
+    "游泳速度每级提高基础移速的 5.7%",
+    "Swim +5.7% of base speed per rank",
+    "dash",
+  ],
+  fort: [
+    "营地装甲",
+    "Reinforcement",
+    "每场保卫战的护盾上限 +22",
+    "Camp shield +22 per raid",
+    "core",
+  ],
 };
 export function optionsFor(game) {
   const list = Object.keys(relics),
     n = game.caches.filter((o) => o.taken).length - game.shards;
-  return [0, 1, 2, 4, 3, 5]
-    .map((i) => list[(n * 3 + i + Math.floor(n / 2)) % 6])
+  return [0, 1, 2, 4, 3, 5, 6, 7]
+    .map((i) => list[(n * 3 + i + Math.floor(n / 2)) % list.length])
     .filter((id) => (game.mods[id] || 0) < 4)
     .slice(0, 3);
 }

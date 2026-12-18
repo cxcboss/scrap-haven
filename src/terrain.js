@@ -1,6 +1,7 @@
 import { groundMaterial } from "./ground-material.js";
 import {
   smooth,
+  woodland,
   planetPoint,
   shoreline,
   trail,
@@ -12,10 +13,10 @@ import {
   Vector3,
   Quaternion,
   Mesh,
-  PlaneGeometry,
+  BufferGeometry,
+  Float32BufferAttribute,
   InstancedMesh,
   Object3D,
-  Box3,
   Sphere,
   DynamicDrawUsage,
   Frustum,
@@ -23,7 +24,12 @@ import {
 } from "./engine.js";
 import { model } from "./models.js";
 import {
+  shoreRadius,
+  groves,
+  grovePoint,
+  forestTrail,
   pole,
+  worldScale,
   planetRadius,
   circumference,
   clamp,
@@ -33,8 +39,8 @@ import {
   rng,
   lakes,
 } from "./planet.js";
-const columns = 576,
-  rows = 288,
+const columns = 1920,
+  rows = 960,
   elevations = new Float32Array((columns + 1) * (rows + 1));
 function elevation(e, t) {
   const [s, n, r] = planetPoint(e, t),
@@ -71,9 +77,16 @@ function elevation(e, t) {
   );
   v += a * smooth((fault - 0.12) / 0.96) * (0.72 + 2.84 * saddle);
   // Stepped ridges rise beyond the grassland, with a pass following the trail.
-  if (n > 12) {
+  const wood = woodland(s, n, r);
+  if (wood) {
+    const crest = smooth(1 - wood.r / (wood.wood.r + 8)) * wood.wood.height;
+    v =
+      v * (1 - 0.49 * wood.edge) +
+      wood.edge * (1.8 + crest + 1.23 * (1 - wood.path));
+  }
+  if (n > 12 * worldScale) {
     const rim = ridge(s, r);
-    const pass = ridgeWeight(s, n);
+    const pass = ridgeWeight(s, n / worldScale) * smooth((68 + r) / 32);
     v +=
       (1.69 * smooth((rim - 9.8) / 1.85) + 2.08 * smooth((rim - 13.7) / 1.85)) *
       pass;
@@ -101,27 +114,32 @@ function elevation(e, t) {
     ? shore + (height / grade - shore) * strongest * smooth((o - 0.13) / 1.75)
     : shore;
 }
-for (let e = 0; e <= rows; e++)
-  for (let t = 0; t <= columns; t++)
-    elevations[e * (columns + 1) + t] = elevation(
-      (t / columns - 0.5) * circumference,
-      (e / rows - 0.5) * pole * 2,
+// Heights are shared by collision, scenery and the renderer. Populate cells
+// on demand instead of sampling the entire expanded planet before first paint.
+elevations.fill(NaN);
+function grid(column, row) {
+  if (row === 0 || row === rows) column = 0;
+  if (column === columns) column = 0;
+  const i = row * (columns + 1) + column;
+  if (Number.isNaN(elevations[i]))
+    elevations[i] = elevation(
+      (column / columns - 0.5) * circumference,
+      (row / rows - 0.5) * pole * 2,
     );
+  return elevations[i];
+}
 function heightAt(e, t) {
   const s = (longitude(e) / circumference + 0.5) * columns,
     n = clamp((t / (pole * 2) + 0.5) * rows, 0, rows),
     r = Math.min(columns - 1, Math.floor(s)),
     o = Math.min(rows - 1, Math.floor(n)),
-    a = o * (columns + 1) + r,
     i = s - r,
     c = n - o;
   return i + c < 1
-    ? (1 - i - c) * elevations[a] +
-        i * elevations[a + 1] +
-        c * elevations[a + columns + 1]
-    : (i + c - 1) * elevations[a + columns + 2] +
-        (1 - c) * elevations[a + 1] +
-        (1 - i) * elevations[a + columns + 1];
+    ? (1 - i - c) * grid(r, o) + i * grid(r + 1, o) + c * grid(r, o + 1)
+    : (i + c - 1) * grid(r + 1, o + 1) +
+        (1 - c) * grid(r + 1, o) +
+        (1 - i) * grid(r, o + 1);
 }
 const Gs = new Vector3(0, 0, 1),
   Ys = new Vector3(1, 0, 0),
@@ -151,98 +169,186 @@ function spherical(e, t, s = planetRadius) {
 function onSurface(e, t, s = 0) {
   return spherical(e, t, planetRadius + heightAt(e, t) + s);
 }
-function tileCuller(e) {
-  const s = [],
-    { position: n } = e.attributes,
-    r = e.index.array.slice(),
-    o = new Box3(),
-    a = new Vector3();
-  for (let b = 0; b < rows; b += 18)
-    for (let g = 0; g < columns; g += 18) {
-      o.makeEmpty();
-      const y = new Uint32Array(324 * 6);
-      for (let $ = 0; $ <= 18; $++) {
-        if ($ < 18) {
-          const R = ((b + $) * columns + g) * 6;
-          y.set(r.subarray(R, R + 108), $ * 18 * 6);
-        }
-        for (let R = 0; R <= 18; R++) {
-          a.fromBufferAttribute(n, (b + $) * (columns + 1) + g + R);
-          o.expandByPoint(a);
-        }
+// Generate only the visible lat/long patches. The height cache is shared
+// with movement and building tests. Adjacent patches share edge normals.
+const side = 16,
+  edge = side + 1;
+const spacing = circumference / columns;
+function longitudeStride(cosLat) {
+  return cosLat < 0.122 ? 8 : cosLat < 0.245 ? 4 : cosLat < 0.49 ? 2 : 1;
+}
+function makePatch(x0, z0, stride) {
+  const data = new Float32Array(edge * edge * 8);
+  const north = new Vector3(),
+    east = new Vector3(),
+    local = new Vector3();
+  let at = 0;
+  for (let j = 0; j <= side; j++) {
+    const row = z0 + j,
+      z = (row - rows / 2) * spacing,
+      lat = z / planetRadius;
+    const sl = Math.sin(lat),
+      cl = Math.cos(lat);
+    for (let i = 0; i <= side; i++) {
+      const col = x0 + i * stride,
+        x = (col - columns / 2) * spacing,
+        lon = x / planetRadius;
+      const sx = Math.sin(lon),
+        cx = Math.cos(lon),
+        h = grid(col, row);
+      local.set(cl * sx, cl * cx, sl);
+      const r = planetRadius + h;
+      data[at++] = r * local.x;
+      data[at++] = r * local.y;
+      data[at++] = r * local.z;
+      if (row !== 0 && row !== rows) {
+        const slopeX =
+          (grid((col + 1) % columns, row) -
+            grid((col + columns - 1) % columns, row)) /
+          (2 * spacing * cl);
+        const slopeZ =
+          (grid(col, row + 1) - grid(col, row - 1)) / (2 * spacing);
+        east.set(cx, -sx, 0);
+        north.set(-sl * sx, -sl * cx, cl);
+        local
+          .addScaledVector(east, -slopeX)
+          .addScaledVector(north, -slopeZ)
+          .normalize();
       }
-      const S = o.getBoundingSphere(new Sphere());
-      S.radius += 3.25;
-      s.push({
-        sphere: S,
-        indices: y,
-      });
+      data[at++] = local.x;
+      data[at++] = local.y;
+      data[at++] = local.z;
+      data[at++] = col / columns;
+      data[at++] = 1 - row / rows;
     }
-  e.index.setUsage(DynamicDrawUsage);
-  const i = new Frustum(),
-    c = new Matrix4(),
-    d = new Vector3();
-  let u, v, k;
-  return (b, g, y) => {
+  }
+  // Match the coarser polar row exactly at changes of longitude step.
+  for (const j of [0, side]) {
+    const next = z0 + j + ((j ? 1 : -1) * side) / 2;
     if (
-      u &&
-      distance(u, y) < 1.29 &&
-      Math.abs(v - g.right) < 0.63 &&
-      Math.abs(k - g.top) < 0.59 &&
-      Math.abs((u.heading || 0) - (y.heading || 0)) < 0.032
+      next < 0 ||
+      next > rows ||
+      longitudeStride(
+        Math.cos(((next - rows * 0.5) * spacing) / planetRadius),
+      ) <= stride
+    )
+      continue;
+    for (let i = 1; i < side; i += 2)
+      for (let k = 0; k < 6; k++) {
+        const v = (j * edge + i) * 8 + k;
+        data[v] = (data[v - 8] + data[v + 8]) * 0.5;
+      }
+  }
+  return data;
+}
+function makeTerrain() {
+  const { material, tide } = groundMaterial();
+  const geometry = new BufferGeometry(),
+    verts = edge * edge;
+  let cap = 0;
+  const ground = new Mesh(geometry, material);
+  ground.userData.tide = tide;
+  ground.receiveShadow = true;
+  ground.frustumCulled = false;
+  const cache = new Map();
+  const m = new Matrix4(),
+    frustum = new Frustum(),
+    ball = new Sphere(),
+    q = new Vector3();
+  let anchor, zoom, width;
+  function capacity(count) {
+    if (count <= cap) return;
+    // Dispose GPU buffers before growing to accommodate a wider viewport.
+    geometry.dispose();
+    cap = Math.max(48, count + 24);
+    for (const [name, size] of [
+      ["position", 3],
+      ["normal", 3],
+      ["uv", 2],
+    ]) {
+      geometry.setAttribute(
+        name,
+        new Float32BufferAttribute(
+          new Float32Array(verts * cap * size),
+          size,
+        ).setUsage(DynamicDrawUsage),
+      );
+    }
+    const indices = [];
+    for (let i = 0; i < cap; i++)
+      for (let j = 0; j < side; j++)
+        for (let k = 0; k < side; k++) {
+          const a = i * verts + j * edge + k;
+          indices.push(a, a + edge, a + 1, a + 1, a + edge, a + edge + 1);
+        }
+    geometry.setIndex(indices);
+  }
+  ground.selectTiles = (globe, camera, p, cinema) => {
+    if (
+      !cinema &&
+      anchor &&
+      distance(anchor, p) < 2.4 &&
+      Math.abs(anchor.heading - (p.heading || 0)) < 0.045 &&
+      Math.abs(zoom - camera.top) < 0.7 &&
+      Math.abs(width - camera.right) < 0.7
     )
       return;
-    u = {
-      x: y.x,
-      z: y.z,
-      heading: y.heading,
-    };
-    v = g.right;
-    k = g.top;
-    c.multiplyMatrices(g.projectionMatrix, g.matrixWorldInverse).multiply(
-      b.matrixWorld,
-    );
-    i.setFromProjectionMatrix(c);
-    d.setFromMatrixColumn(g.matrixWorld, 2).applyQuaternion(
-      b.quaternion.clone().invert(),
-    );
-    let S = 0;
-    for (const { indices: $, sphere: R } of s)
-      !i.intersectsSphere(R) ||
-        R.center.dot(d) < -R.radius - 2.4 ||
-        (e.index.array.set($, S), (S += $.length));
-    e.index.clearUpdateRanges();
-    e.index.addUpdateRange(0, S);
-    e.index.needsUpdate = true;
-    e.setDrawRange(0, S);
+    anchor = cinema ? null : { x: p.x, z: p.z, heading: p.heading || 0 };
+    zoom = camera.top;
+    width = camera.right;
+    m.multiplyMatrices(
+      camera.projectionMatrix,
+      camera.matrixWorldInverse,
+    ).multiply(globe.matrixWorld);
+    frustum.setFromProjectionMatrix(m);
+    const radius = cinema
+      ? 96
+      : Math.max(39, Math.hypot(camera.top * 1.67, camera.right) + 14);
+    const tiles = [];
+    const center = spherical(p.x, p.z);
+    for (let row = 0; row < rows; row += side) {
+      const z = (row + side * 0.5 - rows * 0.5) * spacing;
+      if (Math.abs(z - p.z) > radius + 8) continue;
+      const cs = Math.cos(z / planetRadius);
+      const stride = longitudeStride(cs);
+      ball.radius = Math.hypot(5.4, 5.6 * cs * stride) + 6.3;
+      for (let col = 0; col < columns; col += side * stride) {
+        const x = (col + side * stride * 0.5 - columns * 0.5) * spacing;
+        const lon = x / planetRadius;
+        q.set(
+          cs * Math.sin(lon),
+          cs * Math.cos(lon),
+          Math.sin(z / planetRadius),
+        ).multiplyScalar(planetRadius);
+        if (q.distanceToSquared(center) > (radius + 8) ** 2) continue;
+        ball.center.copy(q).multiplyScalar((planetRadius + 3) / planetRadius);
+        if (!frustum.intersectsSphere(ball)) continue;
+        const key = row * columns + col;
+        let data = cache.get(key);
+        if (!data) data = makePatch(col, row, stride);
+        else cache.delete(key);
+        cache.set(key, data);
+        tiles.push(data);
+      }
+    }
+    while (cache.size > 160) cache.delete(cache.keys().next().value);
+    capacity(tiles.length);
+    const { position, normal, uv } = geometry.attributes;
+    let at = 0;
+    for (const points of tiles)
+      for (let i = 0; i < points.length; i += 8) {
+        position.setXYZ(at, points[i], points[i + 1], points[i + 2]);
+        normal.setXYZ(at, points[i + 3], points[i + 4], points[i + 5]);
+        uv.setXY(at, points[i + 6], points[i + 7]);
+        at++;
+      }
+    for (const attr of [position, normal, uv]) {
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(0, at * attr.itemSize);
+      attr.needsUpdate = true;
+    }
+    geometry.setDrawRange(0, tiles.length * side * side * 6);
   };
-}
-function makeTerrain(decor = []) {
-  const e = new PlaneGeometry(circumference, pole * 2, columns, rows),
-    { position: t, normal: s } = e.attributes;
-  for (let a = 0; a < t.count; a++) {
-    const i = onSurface(t.getX(a), -t.getY(a));
-    t.setXYZ(a, i.x, i.y, i.z);
-  }
-  e.computeVertexNormals();
-  for (let a = 0; a <= rows; a++) {
-    const i = a * (columns + 1),
-      c = i + columns,
-      d = new Vector3()
-        .fromBufferAttribute(s, i)
-        .add(new Vector3().fromBufferAttribute(s, c))
-        .normalize();
-    for (const u of [i, c]) s.setXYZ(u, d.x, d.y, d.z);
-  }
-  for (let a = 0; a <= columns; a++) {
-    s.setXYZ(a, 0, 0, -1);
-    s.setXYZ(rows * (columns + 1) + a, 0, 0, 1);
-  }
-  const { material, tide } = groundMaterial(decor);
-  const ground = new Mesh(e, material);
-  ground.userData.tide = tide;
-  ground.selectTiles = tileCuller(e);
-  ground.receiveShadow = true;
   return ground;
 }
 function plantGround(globe) {
@@ -262,9 +368,10 @@ function plantGround(globe) {
       plant("tuft", site, size);
   }
   for (const lake of lakes) {
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 3.2 * lake.r; i++) {
       const angle = random() * 6.28;
-      const edge = offset(lake, lake.r + 0.36 + random() * 0.33, angle);
+      const rim = shoreRadius(lake, angle);
+      const edge = offset(lake, rim + 0.36 + random() * 0.33, angle);
       if (i % 3 === 0) {
         plant("reeds", edge, 0.79 + random() * 0.47);
         plant(
@@ -277,7 +384,7 @@ function plantGround(globe) {
       } else {
         plant(
           "lily",
-          offset(lake, lake.r - 0.85 - random() * 1.12, angle),
+          offset(lake, rim - 0.85 - random() * 1.12, angle),
           0.6 + random() * 0.51,
           0.024,
         );
@@ -289,7 +396,7 @@ function plantGround(globe) {
     const bank = shoreline(...xyz);
     if (bank < 0.48) return;
     const snow =
-      Math.abs(site.z) > 44 || (Math.abs(site.x) > 63 && site.z < -10);
+      Math.abs(site.z) > 220 || (Math.abs(site.x) > 315 && site.z < -50);
     const bare = trail(...xyz);
     if (snow || bare > 0.46) {
       if (random() < 0.38)
@@ -316,6 +423,20 @@ function plantGround(globe) {
       }
     }
   }
+  for (const wood of groves)
+    for (let j = 0; j < wood.r * 2; j++) {
+      const a = (random() * 2 - 1) * wood.r;
+      patch(
+        grovePoint(
+          wood,
+          a,
+          forestTrail(wood, a) + (j % 2 ? 1 : -1) * (2.3 + random() * 1.7),
+        ),
+      );
+    }
+  for (const flat of clearings)
+    for (let i = 0; i < 15; i++)
+      patch(offset(flat, flat.r * (0.89 + random() * 0.34), random() * 6.283));
   for (let i = 0; i < 5500; i++)
     patch({
       x: (random() - 0.5) * circumference,

@@ -1,3 +1,4 @@
+import { spatial } from "./locality.js";
 import {
   bearing,
   clamp,
@@ -6,7 +7,7 @@ import {
   offset,
   transport,
 } from "./planet.js";
-import { planetPoint, shoreline, smooth } from "./landscape.js";
+import { surface, travelFactor } from "./routes.js";
 import { heightAt } from "./terrain.js";
 import { vehicleTypes } from "./equipment.js";
 import { findPath } from "./path.js";
@@ -28,18 +29,27 @@ function body(item) {
     ].includes(item.kind)
   )
     return 0;
-  return item.r * (["tree", "fir", "orchid"].includes(item.kind) ? 0.59 : 0.79);
+  return (
+    item.r *
+    (["tree", "fir", "orchid", "pine", "amberTree"].includes(item.kind)
+      ? 0.59
+      : 0.79)
+  );
 }
 export function traversal(game, emit, hit) {
   const p = game.player;
   const shapes = game.solid
     .map((o) => ({ ...o, r: body(o) }))
     .filter((o) => o.r);
+  const nearbyBodies = spatial(shapes);
   let steering = null;
   function obstacles() {
-    const items = shapes.concat(
-      game.buildings.filter((o) => o.kind !== "wall"),
-    );
+    const items = nearbyBodies(
+      p,
+      !game.dest || game.dest.path
+        ? 8
+        : Math.min(60, distance(p, game.dest) + 12),
+    ).concat(game.buildings.filter((o) => o.kind !== "wall"));
     if (!game.driving && game.vehicle)
       items.push({ ...game.vehicle, r: game.vehicle.r * 0.86 });
     return items;
@@ -111,11 +121,7 @@ export function traversal(game, emit, hit) {
         ? vehicleTypes[game.vehicle.kind].speed
         : 6.48 + game.level * 0.119) *
         (game.cleared.includes(1) ? 1.18 : 1) *
-        (1 -
-          p.water *
-            (game.driving
-              ? vehicleTypes[game.vehicle.kind].penalty * 0.48
-              : 0.135)) *
+        travelFactor(game) *
         downhill) /
       Math.max(1, input);
     const steer = 1 - Math.exp(-dt * (input ? 33 : 41));
@@ -124,7 +130,9 @@ export function traversal(game, emit, hit) {
     const boosting = p.boost > 0;
     let course = boosting ? p.dashDir : Math.atan2(p.vx, p.vz) + p.heading;
     const stride = boosting
-      ? Math.min(dt, p.boost) * (game.driving ? 31 : 22.8)
+      ? Math.min(dt, p.boost) *
+        (game.driving ? 31 : 22.8) *
+        Math.min(1, travelFactor(game) * 1.12)
       : dt * Math.hypot(p.vx, p.vz);
     if (boosting) p.rot = p.dashDir;
     let next = offset(p, stride, course);
@@ -174,9 +182,7 @@ export function traversal(game, emit, hit) {
       }
     }
     p.altitude = heightAt(p.x, p.z);
-    const depth = smooth((0.05 - shoreline(...planetPoint(p.x, p.z))) / 0.94);
-    if (!p.water && depth) emit("splash", p);
-    p.water = depth;
+    const depth = surface(game, emit);
     if (p.charges < 2) {
       p.recharge +=
         (dt * (1 + depth * 0.96 + (game.mods.afterburn || 0) * 0.14)) / 2.38;

@@ -62,13 +62,26 @@ export class Impacts {
             id === "blade"
               ? effect.special
                 ? angle + 6.283 * (t * 1.34 + u * 0.88)
-                : angle - 1.55 + 2.97 * (t * 0.48 + u * 0.52)
+                : effect.stroke === 2
+                  ? angle + (u - 0.5) * 0.41
+                  : angle +
+                    (effect.stroke === 1 ? -1 : 1) *
+                      (-1.55 + 2.97 * (t * 0.48 + u * 0.52))
               : u * 6.283;
           const d =
             (effect.reach || item.range) *
             (id === "maul" ? Math.sqrt(t) : 0.63 + 0.37 * Math.sin(u * 2.7));
           points.push(
-            project(offset(from, d, theta), id === "maul" ? 0.12 : 0.43 + u),
+            project(
+              offset(from, d, theta),
+              id === "maul"
+                ? 0.12
+                : effect.stroke === 2
+                  ? 0.12 + (1 - u) * 2.26
+                  : effect.stroke === 1
+                    ? 1.53 - u
+                    : 0.43 + u,
+            ),
           );
         }
         glow(points, item.color, width * (2 - t), alpha);
@@ -139,8 +152,20 @@ export class Impacts {
     }
     for (const shot of game.shots) {
       const tail = offset(shot, shot.bad ? 0.52 : 1.06, shot.rot + Math.PI);
-      const color = shot.bad
-        ? "#ff3b63"
+      if (shot.bad) {
+        ctx.globalAlpha = 1;
+        const a = project(tail, shot.y),
+          b = project(shot, shot.y);
+        ctx.strokeStyle = "#ffce8699";
+        ctx.lineWidth = 1.83;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        continue;
+      }
+      const color = shot.volley
+        ? "#ffae29"
         : weapons[shot.weapon]?.color || "#ffc76b";
       glow(
         [project(tail, shot.y), project(shot, shot.y)],

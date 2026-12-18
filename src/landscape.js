@@ -1,5 +1,16 @@
 // All masks are sampled in planet space, so they join at the meridian and poles.
-import { clamp, lakes, zones, bearing, planetRadius, rng } from "./planet.js";
+import {
+  shoreRadius,
+  groves,
+  forestTrail,
+  clamp,
+  lakes,
+  zones,
+  bearing,
+  planetRadius,
+  rng,
+  worldScale,
+} from "./planet.js";
 
 export function smooth(t) {
   t = clamp(t, 0, 1);
@@ -47,16 +58,81 @@ function noise(x, y, z) {
   );
 }
 
-const shores = lakes.map((l) => [...planetPoint(l.x, l.z), l.r]);
+const shores = lakes.map((w) => {
+  const [x, y, z] = planetPoint(w.x, w.z),
+    lon = w.x / planetRadius,
+    lat = w.z / planetRadius;
+  const sx = Math.sin(lon),
+    cx = Math.cos(lon),
+    sz = Math.sin(lat),
+    cz = Math.cos(lat);
+  return { w, x, y, z, sx, cx, sz, cz };
+});
+// The tree generator, elevation, trail, and traversal bonuses use this same
+// local frame. Roads stay in the gaps between trees, even off the equator.
+const woods = groves.map((w) => {
+  const [x, y, z] = planetPoint(w.x, w.z),
+    lon = w.x / planetRadius,
+    lat = w.z / planetRadius;
+  const east = [Math.cos(lon), -Math.sin(lon), 0];
+  const south = [
+    -Math.sin(lon) * Math.sin(lat),
+    -Math.cos(lon) * Math.sin(lat),
+    Math.cos(lat),
+  ];
+  const c = Math.cos(w.axis),
+    s = Math.sin(w.axis);
+  return {
+    w,
+    x,
+    y,
+    z,
+    forward: east.map((u, i) => u * s + south[i] * c),
+    side: east.map((u, i) => u * c - south[i] * s),
+  };
+});
+export function woodland(x, y, z) {
+  for (const frame of woods) {
+    const { w, side, forward } = frame,
+      dz = z - frame.z;
+    if (Math.abs(dz) > w.r + 4) continue;
+    const dx = x - frame.x,
+      dy = y - frame.y,
+      r = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (r > w.r + 4) continue;
+    const along = forward[0] * dx + forward[1] * dy + forward[2] * dz;
+    const across = side[0] * dx + side[1] * dy + side[2] * dz;
+    const gap = Math.abs(across - forestTrail(w, along));
+    return {
+      wood: w,
+      r,
+      along,
+      gap,
+      edge: smooth((w.r + 4 - r) / 8),
+      path: smooth((2.56 - gap) / 1.16),
+    };
+  }
+  return null;
+}
 export function shoreline(x, y, z) {
   let d = 10;
   for (let i = 0; i < shores.length; i++) {
     const l = shores[i],
-      dz = z - l[2];
-    if (Math.abs(dz) > l[3] + 8) continue;
-    const dx = x - l[0],
-      dy = y - l[1];
-    d = Math.min(d, Math.sqrt(dx * dx + dy * dy + dz * dz) - l[3]);
+      dz = z - l.z;
+    if (Math.abs(dz) > l.w.r + 10) continue;
+    const dx = x - l.x,
+      dy = y - l.y,
+      r = Math.hypot(dx, dy, dz);
+    if (r > l.w.r + 10) continue;
+    const angle = Math.atan2(
+      dx * l.cx - dy * l.sx,
+      dz * l.cz - (dx * l.sx + dy * l.cx) * l.sz,
+    );
+    const edge = shoreRadius(l.w, angle);
+    d = Math.min(
+      d,
+      2 * planetRadius * Math.asin(r / (2 * planetRadius)) - edge,
+    );
   }
   if (d > 2 || d < -2) return d;
   const inlet =
@@ -72,7 +148,9 @@ const spokes = zones.slice(1, 4).map((target) => {
   return [Math.sin(a), Math.cos(a)];
 });
 export function trail(x, y, z) {
-  if (y < 8) return 0;
+  const wood = woodland(x, y, z);
+  if (wood) return wood.path * smooth((wood.wood.r + 4 - wood.r) / 4);
+  if (y < 8 * worldScale) return 0;
   const cross =
     x + 0.73 * Math.sin(z * 0.52) + 0.36 * Math.sin(z * 0.93 + x * 0.33);
   const along =
@@ -80,19 +158,21 @@ export function trail(x, y, z) {
   let weight = 0;
   for (const axis of spokes) {
     const forward = axis[0] * cross + axis[1] * along;
-    if (forward < -1.7 || forward > 36) continue;
+    if (forward < -1.7 || forward > 36 * worldScale) continue;
     const width =
       0.96 + 0.21 * Math.cos(forward * 0.75) + 0.13 * Math.sin(forward * 1.32);
     const gap = Math.abs(axis[0] * along - axis[1] * cross);
     const path =
       smooth((width + 0.41 - gap) / 0.89) *
-      smooth((36 - forward) / 6) *
+      smooth((36 * worldScale - forward) / 6) *
       smooth((forward + 1.7) / 2);
     weight = Math.max(weight, path);
   }
   const scar = Math.abs(z + 9.1 + 0.69 * (x + 8));
   const wreck = smooth(1 - scar / 2.45) * smooth(1 - Math.abs(x + 8) / 5.2);
-  return Math.max(weight, wreck) * smooth((y - 8) / 12);
+  return (
+    Math.max(weight, wreck) * smooth((y - 8 * worldScale) / (12 * worldScale))
+  );
 }
 
 export function ridge(x, z) {
@@ -131,7 +211,10 @@ export function paintSample(x, y, z, latitude, color, mask, index) {
   const path = trail(x + warp, y, z + warp * 0.73);
   const shore = shoreline(x, y, z);
   const snow = smooth(
-    Math.max((Math.abs(latitude) - 40) / 9, (-y / 16) * smooth(-z / 17)) +
+    Math.max(
+      (Math.abs(latitude) / worldScale - 40) / 9,
+      (-y / (16 * worldScale)) * smooth(-z / (17 * worldScale)),
+    ) +
       0.13 * clumps,
   );
   let red = 0,
@@ -139,7 +222,11 @@ export function paintSample(x, y, z, latitude, color, mask, index) {
     blue = 0,
     sum = 0;
   for (const c of centers) {
-    const d = (x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2 + 82;
+    const d =
+      (x - c[0]) ** 2 +
+      (y - c[1]) ** 2 +
+      (z - c[2]) ** 2 +
+      82 * worldScale * worldScale;
     const w = 1 / (d * d);
     red += c[3] * w;
     green += c[4] * w;
@@ -153,9 +240,22 @@ export function paintSample(x, y, z, latitude, color, mask, index) {
   let r = red / sum + light + lush * mix(-22, 32, warmth);
   let g = green / sum + light + lush * mix(-13, 12, warmth);
   let b = blue / sum + light + lush * mix(17, -16, warmth);
+  const grove = woodland(x, y, z);
+  if (grove) {
+    const swatch = [
+      [44, 117, 98],
+      [186, 106, 50],
+      [48, 150, 132],
+      [96, 73, 148],
+    ][grove.wood.style];
+    const forest = grove.edge * 0.81;
+    r = mix(r, swatch[0] + light, forest);
+    g = mix(g, swatch[1] + light, forest);
+    b = mix(b, swatch[2] + light, forest);
+  }
   const rim = ridge(x, z);
   const rock =
-    ridgeWeight(x, y) *
+    ridgeWeight(x, y / worldScale) *
     smooth(
       (1.55 -
         Math.min(Math.abs(rim - 10.8), Math.abs(rim - 14.65)) +

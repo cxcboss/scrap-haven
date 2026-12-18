@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { circumference, lakes, offset, pole } from "../src/planet.js";
+import {
+  circumference,
+  lakes,
+  offset,
+  pole,
+  shoreRadius,
+} from "../src/planet.js";
 import {
   paintSample,
   planetPoint,
@@ -36,8 +42,8 @@ test("the painted waterline follows the gradual bank around each lake", () => {
   for (const lake of lakes) {
     assert.equal(sample(lake.x, lake.z)[4], 0);
     for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
-      const inner = offset(lake, lake.r - 0.55, a),
-        outer = offset(lake, lake.r + 0.55, a);
+      const inner = offset(lake, shoreRadius(lake, a) - 0.55, a),
+        outer = offset(lake, shoreRadius(lake, a) + 0.55, a);
       const inside = shoreline(...planetPoint(inner.x, inner.z));
       const outside = shoreline(...planetPoint(outer.x, outer.z));
       assert.ok(inside < 0 && outside > 0);

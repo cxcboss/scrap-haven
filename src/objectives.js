@@ -14,7 +14,7 @@ function climate(e) {
     i = nearest(e.player, zones),
     c = Math.floor(e.time / 47 + i.id * 1.47) % 6,
     d =
-      Math.abs(e.player.z) > 44 || [4, 5].includes(i.id)
+      Math.abs(e.player.z) > 220 || [4, 5].includes(i.id)
         ? "snow"
         : [2, 3].includes(i.id)
           ? "rain"

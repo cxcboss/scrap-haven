@@ -1,4 +1,5 @@
-const pole = 60,
+const worldScale = 5,
+  pole = 60 * worldScale,
   planetRadius = (2 * pole) / Math.PI,
   circumference = pole * 4,
   clamp = (e, t, s) => Math.min(s, Math.max(t, e)),
@@ -70,17 +71,17 @@ function rng(e) {
 }
 const zones = [
   ["坠落谷", "Drop Valley", 0, 0, 7057e3, "wreck"],
-  ["车壳滩", "Rust Dunes", -8, 33, 14392674, "car"],
+  ["赤陶谷", "Clay Valley", -8, 33, 14392674, "lodge"],
   ["眼菇林", "Eyecap Grove", -39, -9, 9861564, "shroom"],
   ["活肉沼泽", "Meat Bog", 41, 14, 11368547, "worm"],
-  ["失控工厂", "Rogue Works", 73, -24, 6913696, "mill"],
-  ["战舰墓地", "Hull Graveyard", -83, -22, 6784659, "ship"],
-  ["零号禁区", "Sector Zero", 111, 19, 8409980, "crystal"],
+  ["火羽高地", "Firecrest Heights", 73, -24, 6913696, "idol"],
+  ["巨门石峡", "Cairn Pass", -83, -22, 6784659, "arch"],
+  ["月晶峰", "Moonstone Peaks", 111, 19, 8409980, "crystal"],
 ].map(([e, t, s, n, r, o], a) => ({
   name: e,
   en: t,
-  x: s,
-  z: n,
+  x: s * worldScale,
+  z: n * worldScale,
   color: r,
   kind: o,
   id: a,
@@ -94,33 +95,90 @@ function nearest(e, t, s = 1 / 0, n = () => true) {
   }
   return r;
 }
+// Leave the first teaching lake visible from the crash site. The other
+// basins require a real crossing, even with two dash charges.
 const lakes = [
-  [-14.6, 4.6, 4.36],
-  [9, 18, 4.6],
-  [15, -26, 6],
-  [-27, 21, 5],
-  [-42, -22, 6],
-  [36, 28, 5],
-  [53, 6, 7],
-  [-15, -46, 7],
-  [-17, 48, 6],
-  [36, -39, 5],
-  [47, -24, 4],
-  [-54, 2, 5],
-  [107, -22, 9],
-  [-83, 10, 8],
-  [-63, 37, 5],
-  [80, 34, 8],
-  [-117, -5, 5],
-  [18, 47, 4],
-  [66, -7, 5],
-  [-70, -36, 7],
-].map(([e, t, s]) => ({
-  x: e,
-  z: t,
-  r: s,
+  [-23.5, 8.2, 10.6],
+  [31, 67, 21],
+  [60, -104, 27],
+  [-108, 84, 23],
+  [-168, -88, 26],
+  [144, 112, 22],
+  [212, 24, 30],
+  [-60, -184, 26],
+  [-68, 192, 22],
+  [144, -156, 20],
+  [188, -96, 19],
+  [-216, 8, 22],
+  [428, -88, 35],
+  [-332, 40, 32],
+  [-252, 148, 20],
+  [320, 136, 31],
+  [-468, -20, 19],
+  [72, 188, 17],
+  [264, -28, 21],
+  [-280, -144, 26],
+  [57, 13, 15],
+  [-62, -54, 15],
+  [-12, -73, 19],
+  [-48, 76, 14],
+  [69, 109, 21],
+  [-100, 3, 15],
+  [5, 33, 10],
+  [115, -24, 22],
+  [-176, 42, 24],
+  [-202, -135, 19],
+  [406, 26, 25],
+  [276, 61, 17],
+].map(([x, z, r], id) => ({
+  x: id ? x * 1.25 : x,
+  z: id ? z * 1.25 : z,
+  r: id ? r * 1.2 : r,
+  id,
 }));
+
+// Each radius encloses the widest headland. The same polar profile is
+// sampled by the terrain, reeds, shore landmarks, water pickups and atlas.
+export function shoreRadius(lake, a) {
+  const id = lake.id,
+    t = a + id * 2.391;
+  const lobes = 2 + (id % 4);
+  const headland =
+    0.5 + 0.5 * Math.cos(t * lobes + 0.62 * Math.sin(t * 3.0 + id));
+  const inlet = 0.5 + 0.5 * Math.cos(t * 3.0 - id * 0.67);
+  const ripple = 0.5 + 0.5 * Math.cos(t * (7 + (id % 5)) + id);
+  const cut =
+    (0.19 + 0.056 * (id % 3)) * headland + 0.074 * inlet + 0.023 * ripple;
+  return lake.r * (1 - cut * (id === 0 ? 0.42 : 1));
+}
+const groves = [
+  ["风铃松岭", "Pine Ridge", -55, -9, 25, 0, 6.2],
+  ["赤金沙谷", "Amber Pass", -13, 100, 23, 1, 5.4],
+  ["珊瑚丘", "Coral Hills", 101, 35, 31, 2, 7.3],
+  ["云杉雪线", "Snowline", 31, -57, 24, 0, 8.8],
+  ["夜光林", "Mooncap Woods", -120, -39, 28, 3, 6.1],
+  ["星霜峡谷", "Frost Gorge", 220, -56, 28, 0, 9.2],
+  ["落日杉海", "Sunset Forest", -238, -50, 36, 1, 6.8],
+  ["紫晶高原", "Quartz Plateau", 375, 82, 34, 3, 8.3],
+].map(([name, en, x, z, r, style, height], id) => {
+  x *= 1.25;
+  z *= 1.25;
+  r *= 1.18;
+  const point = { x, z },
+    axis = bearing(point, { x: 0, z: 0 }) + Math.PI;
+  return { name, en, x, z, r, style, height, axis, id };
+});
+function grovePoint(wood, along, across = 0) {
+  return step(wood, across, along, wood.axis);
+}
+function forestTrail(wood, z) {
+  return Math.sin(z * 0.146 + wood.id) * 3.2 + 1.25 * Math.sin(z * 0.29);
+}
 export {
+  worldScale,
+  groves,
+  grovePoint,
+  forestTrail,
   pole,
   planetRadius,
   circumference,

@@ -869,3 +869,84 @@
     display: none;
   }
 }
+
+#transit {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 101;
+  touch-action: none;
+  cursor: pointer;
+}
+#home-dist {
+  display: block;
+  font-size: 0.72rem;
+  margin-top: 0.1rem;
+  color: #ffdc85;
+  font-weight: 900;
+}
+.jump-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.38rem;
+}
+.jump-links button {
+  font-size: 0.9rem;
+}
+#raid-meter {
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  pointer-events: auto;
+  padding: 0.3rem 0.42rem 0.38rem 0.7rem;
+}
+#raid-meter:before {
+  content: attr(data-volley);
+  border-radius: 0.44rem;
+  padding: 0.38rem 0.45rem;
+  font-size: 0.95em;
+  background: #2d4a62;
+  color: #edf9ff;
+  order: 2;
+}
+#raid-meter.primed:before {
+  background: linear-gradient(#ffdf77, #ffa32b);
+  color: #41221b;
+  text-shadow: none;
+}
+#veil .fort-card {
+  display: flex;
+  width: 100%;
+  gap: 0.6rem;
+  align-items: center;
+  text-align: left;
+  padding: 0.6rem;
+  margin: 0.53rem auto;
+  border-radius: 0.77rem;
+  background: #193f54;
+  border: 1px solid #5dbfac;
+  color: #ffdc72;
+}
+#veil .fort-card img {
+  width: 4.6rem;
+  height: 4.6rem;
+  object-fit: contain;
+}
+#veil .fort-card small {
+  display: block;
+  color: #e3f8f5;
+  margin-top: 0.2rem;
+}
+#veil .fort-card:disabled {
+  opacity: 0.48;
+}
+@media (max-width: 480px) {
+  #raid-meter {
+    font-size: 0.61rem;
+    gap: 0.21rem;
+    padding-left: 0.38rem;
+    max-width: calc(100% - 5rem);
+  }
+}

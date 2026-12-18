@@ -8,90 +8,90 @@ import {
 } from "./planet.js";
 import { moveToward, onFence } from "./buildings.js";
 
-// The front rank screens the gunners. A banner makes nearby units run faster;
-// welders heal one damaged ally. Every dangerous attack has a fixed tell.
+// The front rank screens the archers. A banner makes nearby units run faster;
+// herbalists heal one damaged ally. Every dangerous attack has a fixed tell.
 export const troops = {
   crab: {
-    name: "裂爪",
-    en: "Claw",
+    name: "赤角斧手",
+    en: "Axeman",
     hp: 20,
     speed: 3.36,
     attack: 13,
-    tint: "#ff8651",
+    tint: "#ff7546",
     size: 0.86,
   },
   bot: {
-    name: "浮游枪手",
-    en: "Gunner",
+    name: "苔衣弓手",
+    en: "Archer",
     hp: 29,
     speed: 2.51,
     attack: 12,
-    tint: "#ff6564",
+    tint: "#b2e275",
     size: 1,
   },
   lancer: {
-    name: "突刺兽",
-    en: "Lancer",
+    name: "金翎矛手",
+    en: "Pikeman",
     hp: 32,
     speed: 3.78,
     attack: 21,
-    tint: "#ff9a32",
+    tint: "#ffc133",
     size: 1,
   },
   bulwark: {
-    name: "盾卫",
-    en: "Bulwark",
+    name: "蓝木盾卫",
+    en: "Shieldbearer",
     hp: 62,
     speed: 1.95,
     attack: 21,
-    tint: "#ffc74e",
+    tint: "#64b8ff",
     size: 1.02,
   },
   mortar: {
-    name: "迫击炮车",
-    en: "Mortar",
+    name: "投石车",
+    en: "Catapult",
     hp: 35,
     speed: 1.97,
     attack: 24,
-    tint: "#ef86ff",
+    tint: "#dc89ff",
     size: 0.97,
   },
   welder: {
-    name: "维修蜂",
-    en: "Welder",
+    name: "鹿角药师",
+    en: "Herbalist",
     hp: 22,
     speed: 3.2,
     attack: 9,
-    tint: "#54edcc",
+    tint: "#55f9dd",
     size: 0.95,
   },
   captain: {
-    name: "战旗统领",
-    en: "Captain",
+    name: "战鼓旗手",
+    en: "Drummer",
     hp: 72,
     speed: 2.52,
     attack: 14,
-    tint: "#ff4e6f",
+    tint: "#fd6796",
     size: 1.06,
   },
   boss: {
-    name: "重甲统领",
-    en: "Titan",
+    name: "部族酋长",
+    en: "Chieftain",
     hp: 210,
     speed: 1.68,
     attack: 17,
     tint: "#ff414a",
-    size: 1,
+    size: 1.59,
   },
 };
 export const captains = [
-  ["重甲统领", "Titan"],
-  ["砂轮王", "Dustwheel"],
+  ["部族酋长", "Chieftain"],
+  ["长风王", "Windrider"],
   ["孢子女王", "Spore Queen"],
-  ["沼泽千眼", "Watchkeeper"],
-  ["熔炉暴君", "Smelter"],
-  ["残舰上将", "Admiral"],
-  ["零号主机", "Zero Core"],
+  ["沼泽巫首", "Swampcaller"],
+  ["燧石大王", "Flintlord"],
+  ["断崖领主", "Cliffkeeper"],
+  ["紫晶巫王", "Crystal Seer"],
 ];
 export function linkedGuards(game, boss) {
   return boss.shieldUntil > game.time
@@ -293,8 +293,10 @@ export function army(game, { emit, blocked, home, spawn, hurt, fire }) {
     const dist = distance(u, target),
       angle = bearing(u, target);
     const pad = target === p ? 0 : 2.19;
+    if (u.barTime > 0) u.barTime -= dt;
     u.hit = Math.max(0, (u.hit || 0) - dt);
     u.cool -= dt;
+    u.release = Math.max(0, (u.release || 0) - dt);
     if (u.delay > 0) {
       u.delay -= dt;
       return;
@@ -344,6 +346,7 @@ export function army(game, { emit, blocked, home, spawn, hurt, fire }) {
     if (u.charge > 0) {
       u.charge -= dt;
       if (u.charge > 0) return;
+      u.release = 0.26;
       if (type === "lancer") {
         u.rush = u.lane;
         u.connected = false;
@@ -448,7 +451,10 @@ export function army(game, { emit, blocked, home, spawn, hurt, fire }) {
     const flags = active.filter((u) => u.kind === "captain");
     for (const u of active) {
       u.rallied = flags.some((f) => u !== f && distance(u, f) < 6);
+      const x = u.x,
+        z = u.z;
       brain(u, dt, active);
+      u.walking = x !== u.x || z !== u.z;
       if (!u.wave && !u.roaming && distance(u, zones[u.zone]) > 18)
         moveToward(u, zones[u.zone], dt * 4.55);
     }
